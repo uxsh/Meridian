@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkspaceRole {
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum RiskState {
+  NORMAL
+  AT_RISK
+  BLOCKED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  BLOCKED
+}
+
+enum DocumentKind {
+  LAUNCH_BRIEF
+  MEETING_TRANSCRIPT
+  STATUS_UPDATE
+  GITHUB_PR
+  CALENDAR_SLIP
+  EMAIL_EVENT
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  EDITED_AND_APPROVED
+  REJECTED
+}
+
+enum EngineUsed {
+  GEMINI
+  FALLBACK
+}
+
+enum ActorType {
+  USER
+  AGENT
+  SYSTEM
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  displayName  String
+  passwordHash String
+  memberships  Membership[]
+  createdAt    DateTime     @default(now())
+}
+
+model Workspace {
+  id        String             @id @default(cuid())
+  name      String
+  slug      String             @unique
+  createdAt DateTime           @default(now())
+  members   Membership[]
+  projects  Project[]
+  tasks     Task[]
+  documents WorkspaceDocument[]
+  proposals AgentProposal[]
+  audit     AuditEvent[]
+}
+
+model Membership {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model Project {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  description String    @default("")
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
+}
+
+model Task {
+  id          String           @id @default(cuid())
+  workspaceId String
+  projectId   String?
+  title       String
+  description String           @default("")
+  status      TaskStatus       @default(TODO)
+  riskState   RiskState        @default(NORMAL)
+  ownerId     String?
+  dueAt       DateTime?
+  version     Int              @default(1)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  blockers    TaskDependency[] @relation("BlockedTask")
+  blocking    TaskDependency[] @relation("BlockerTask")
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, projectId])
+}
+
+model TaskDependency {
+  id             String   @id @default(cuid())
+  blockerTaskId  String
+  blockedTaskId  String
+  createdAt      DateTime @default(now())
+  blockerTask    Task     @relation("BlockerTask", fields: [blockerTaskId], references: [id], onDelete: Cascade)
+  blockedTask    Task     @relation("BlockedTask", fields: [blockedTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerTaskId, blockedTaskId])
+  @@index([blockedTaskId])
+}
+
+model WorkspaceDocument {
+  id          String          @id @default(cuid())
+  workspaceId String
+  title       String
+  kind        DocumentKind
+  source      String?
+  contentHash String
+  createdAt   DateTime        @default(now())
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  chunks      DocumentChunk[]
+
+  @@unique([workspaceId, contentHash])
+  @@index([workspaceId, createdAt])
+}
+
+model DocumentChunk {
+  id         String           @id @default(cuid())
+  documentId String
+  ordinal    Int
+  content    String
+  searchText String
+  document   WorkspaceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, ordinal])
+  @@index([documentId])
+}
+
+model AgentProposal {
+  id          String         @id @default(cuid())
+  workspaceId String
+  status      ProposalStatus @default(PENDING)
+  payload     Json
+  engineUsed  EngineUsed
+  model       String
+  latencyMs   Int
+  idempotencyKey String
+  createdAt   DateTime       @default(now())
+  decidedAt   DateTime?
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  audit       AuditEvent[]
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, status, createdAt])
+}
+
+model AuditEvent {
+  id          String       @id @default(cuid())
+  workspaceId String
+  actorType   ActorType
+  actorId     String?
+  proposalId  String?
+  requestId   String
+  action      String
+  beforeJson  Json?
+  afterJson   Json?
+  createdAt   DateTime     @default(now())
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  proposal    AgentProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([proposalId])
+}
