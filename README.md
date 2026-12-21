@@ -1,4 +1,4 @@
-# Meridian
+# Meridian | Multi-tenant AI operating system for teams
 
 Meridian is a multi-tenant operating system for team work: task dependencies,
 shared source material, human-approved AI proposals, and an append-only audit
