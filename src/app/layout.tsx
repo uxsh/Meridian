@@ -9,8 +9,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Meridian | Team Operations",
-  description: "A considered operating system for teams and the work between them.",
+  title: "Meridian — AI Workspace for Teams",
+  description: "A shared AI workspace where teams connect context, track tasks and dependencies, and review AI-drafted actions with human approval.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

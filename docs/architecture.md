@@ -1,6 +1,6 @@
 # Meridian architecture
 
-Meridian is a multi-tenant team operating system. Next.js server components
+Meridian is a multi-tenant AI workspace for teams. Next.js server components
 render workspace views; route handlers delegate to typed services in
 `src/lib/`. PostgreSQL stores the source of truth and Prisma transactions
 protect graph changes, proposal approvals, and audit writes.

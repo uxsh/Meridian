@@ -1,8 +1,8 @@
-# Meridian | Multi-tenant AI operating system for teams
+# Meridian | Multi-tenant AI workspace for teams
 
-Meridian is a multi-tenant operating system for team work: task dependencies,
+Meridian is a multi-tenant AI workspace where teams manage task dependencies,
 shared source material, human-approved AI proposals, and an append-only audit
-trail in one considered workspace.
+trail.
 
 ## Run locally
 
