@@ -1,0 +1,150 @@
+import { AiProviderType, EngineUsed } from "@prisma/client";
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  DEFAULT_PROVIDER_MODELS,
+  SYSTEM_PROPOSAL_INSTRUCTION,
+  SYSTEM_SUMMARY_INSTRUCTION,
+  buildFallbackDraft,
+  buildFallbackSummary,
+  buildProposalUserPrompt,
+  formatThreadTranscript,
+  isRecord,
+  normalizeBaseUrl,
+  parseValidatedProposal,
+  safeErrorMessage,
+  type AiProvider,
+  type ConnectionTestResult,
+  type GenerateProposalInput,
+  type ProposalDraft,
+  type ThreadMessageInput,
+} from "@/lib/ai/types";
+
+const GENERATION_TIMEOUT_MS = 15_000;
+const TEST_TIMEOUT_MS = 5_000;
+
+function extractOllamaText(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  if (isRecord(value.message) && typeof value.message.content === "string") {
+    return value.message.content;
+  }
+  return typeof value.response === "string" ? value.response : null;
+}
+
+export class OllamaProvider implements AiProvider {
+  readonly providerType = AiProviderType.OLLAMA;
+  readonly modelName: string;
+  private readonly baseUrl: string;
+
+  constructor(options: { model?: string | null; baseUrl?: string | null }) {
+    this.modelName = options.model?.trim() || DEFAULT_PROVIDER_MODELS[AiProviderType.OLLAMA];
+    this.baseUrl = normalizeBaseUrl(options.baseUrl ?? "", DEFAULT_OLLAMA_BASE_URL);
+  }
+
+  async generateProposal(input: GenerateProposalInput): Promise<ProposalDraft> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${this.baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.modelName,
+          stream: false,
+          format: "json",
+          messages: [
+            { role: "system", content: SYSTEM_PROPOSAL_INSTRUCTION },
+            { role: "user", content: buildProposalUserPrompt(input) },
+          ],
+        }),
+      });
+      if (!response.ok) {
+        console.warn("Ollama proposal generation returned a non-success status", {
+          model: this.modelName,
+          status: response.status,
+          requestId: input.requestId,
+        });
+        return buildFallbackDraft(input, startedAt);
+      }
+      const body: unknown = await response.json();
+      const text = extractOllamaText(body);
+      if (!text) throw new Error("Ollama response did not contain proposal JSON");
+      const payload = parseValidatedProposal(text, input.idempotencyKey);
+      return {
+        payload,
+        engineUsed: EngineUsed.OLLAMA,
+        model: this.modelName,
+        latencyMs: Date.now() - startedAt,
+      };
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        console.warn("Ollama proposal generation fell back to deterministic mode", {
+          model: this.modelName,
+          reason: error instanceof Error ? error.name : "unknown error",
+          requestId: input.requestId,
+        });
+      }
+      return buildFallbackDraft(input, startedAt);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
+    if (messages.length === 0) return buildFallbackSummary(messages);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${this.baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.modelName,
+          stream: false,
+          messages: [
+            { role: "system", content: SYSTEM_SUMMARY_INSTRUCTION },
+            { role: "user", content: formatThreadTranscript(messages) },
+          ],
+        }),
+      });
+      if (!response.ok) return buildFallbackSummary(messages);
+      const body: unknown = await response.json();
+      const text = extractOllamaText(body)?.trim();
+      return text || buildFallbackSummary(messages);
+    } catch {
+      return buildFallbackSummary(messages);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async testConnection(): Promise<ConnectionTestResult> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${this.baseUrl}/api/tags`, {
+        signal: controller.signal,
+      });
+      const latencyMs = Date.now() - startedAt;
+      if (!response.ok) {
+        return {
+          ok: false,
+          latencyMs,
+          error: `Ollama returned HTTP ${response.status}`,
+        };
+      }
+      return { ok: true, latencyMs };
+    } catch (error) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        error: safeErrorMessage(error),
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}

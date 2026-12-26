@@ -38,7 +38,7 @@ export default async function WorkspaceLayout({ children, params }: Props) {
           <div className="workspace-monogram">{initial}</div>
           <div><strong>{context.workspace.name}</strong><span>{role} workspace</span></div>
         </div>
-        <WorkspaceNav slug={slug} />
+        <WorkspaceNav slug={slug} isAdmin={context.membership.role === WorkspaceRole.ADMIN} />
         <div className="rail-bottom">
           <div className="rail-user">
             <div className="avatar">{context.user.displayName.slice(0, 1).toUpperCase()}</div>

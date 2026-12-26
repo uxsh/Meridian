@@ -1,4 +1,4 @@
-import { DocumentKind, TaskStatus } from "@prisma/client";
+import { AiProviderType, DocumentKind, TaskStatus } from "@prisma/client";
 import { z } from "zod";
 
 export const loginSchema = z.object({
@@ -29,4 +29,48 @@ export const ingestSchema = z.object({
 export const proposalRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(4000),
   idempotencyKey: z.string().min(8).max(128),
+});
+
+const safeHttpUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((value) => {
+    if (!value) return true;
+    try {
+      const parsed = new URL(value);
+      return (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        !parsed.username &&
+        !parsed.password
+      );
+    } catch {
+      return false;
+    }
+  }, "Base URL must be a valid http or https URL without embedded credentials");
+
+export const aiConfigUpdateSchema = z.object({
+  provider: z.nativeEnum(AiProviderType),
+  model: z.string().trim().min(1).max(120),
+  baseUrl: safeHttpUrlSchema.optional().nullable(),
+  apiKey: z.string().trim().max(500).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export const aiTestConnectionSchema = z.object({
+  provider: z.nativeEnum(AiProviderType),
+  model: z.string().trim().max(120).optional(),
+  baseUrl: safeHttpUrlSchema.optional().nullable(),
+  apiKey: z.string().trim().max(500).optional(),
+});
+
+export const channelCreateSchema = z.object({
+  name: z.string().trim().min(2).max(64),
+  description: z.string().trim().max(300).optional(),
+  isPrivate: z.boolean().optional(),
+});
+
+export const messageCreateSchema = z.object({
+  body: z.string().trim().min(1).max(8000),
+  parentId: z.string().min(1).optional().nullable(),
 });

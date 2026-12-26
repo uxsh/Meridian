@@ -170,6 +170,44 @@ async function main() {
     },
   });
 
+  const generalChannel = await prisma.channel.upsert({
+    where: {
+      workspaceId_slug: { workspaceId: workspace.id, slug: "general" },
+    },
+    update: {},
+    create: {
+      workspaceId: workspace.id,
+      name: "general",
+      slug: "general",
+      description: "Team-wide updates, decisions, and launch coordination.",
+      isPrivate: false,
+      createdById: users[0].id,
+    },
+  });
+  const existingWelcome = await prisma.message.findFirst({
+    where: { channelId: generalChannel.id },
+    select: { id: true },
+  });
+  if (!existingWelcome) {
+    const rootMsg = await prisma.message.create({
+      data: {
+        channelId: generalChannel.id,
+        workspaceId: workspace.id,
+        authorId: users[0].id,
+        body: "Welcome to #general — Meridian stores unlimited message history in PostgreSQL. Reply in a thread to summarize or draft a proposal straight into the Agent inbox.",
+      },
+    });
+    await prisma.message.create({
+      data: {
+        channelId: generalChannel.id,
+        workspaceId: workspace.id,
+        authorId: users[1].id,
+        parentId: rootMsg.id,
+        body: "Should we schedule the partner review handoff before Friday so the release checklist stays on track?",
+      },
+    });
+  }
+
   const audit = await prisma.auditEvent.findFirst({
     where: { workspaceId: workspace.id, action: "DEMO_WORKSPACE_SEEDED" },
     select: { id: true },

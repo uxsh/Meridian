@@ -1,0 +1,82 @@
+import { AiProviderType, WorkspaceRole } from "@prisma/client";
+import { apiHandler } from "@/lib/api";
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  DEFAULT_PROVIDER_MODELS,
+  createAiProvider,
+  recordAiUsage,
+} from "@/lib/ai/provider";
+import { decryptSecret, hasConfiguredSecret } from "@/lib/crypto";
+import { HttpError } from "@/lib/errors";
+import { prisma } from "@/lib/prisma";
+import { checkWorkspaceLimit } from "@/lib/rate-limit";
+import { requireRole } from "@/lib/tenant";
+import { aiTestConnectionSchema } from "@/lib/validation";
+
+type RouteContext = { params: Promise<{ slug: string }> };
+
+export async function POST(request: Request, context: RouteContext) {
+  return apiHandler(request, async () => {
+    const { slug } = await context.params;
+    const { workspace } = await requireRole(slug, [WorkspaceRole.ADMIN]);
+    if (!checkWorkspaceLimit(workspace.id, "ai_test", 15)) {
+      throw new HttpError(429, "Connection test rate limit exceeded");
+    }
+
+    const body: unknown = await request.json();
+    const input = aiTestConnectionSchema.parse(body);
+    const model = input.model?.trim() || DEFAULT_PROVIDER_MODELS[input.provider];
+    const baseUrl =
+      input.provider === AiProviderType.OLLAMA
+        ? input.baseUrl?.trim() || DEFAULT_OLLAMA_BASE_URL
+        : input.baseUrl?.trim() || null;
+
+    let apiKey = input.apiKey?.trim() || "";
+    if (input.provider !== AiProviderType.OLLAMA && !apiKey) {
+      const existing = await prisma.workspaceAiConfig.findUnique({
+        where: { workspaceId: workspace.id },
+      });
+      if (
+        existing &&
+        existing.provider === input.provider &&
+        hasConfiguredSecret(existing)
+      ) {
+        try {
+          apiKey = decryptSecret({
+            encryptedApiKey: existing.encryptedApiKey,
+            iv: existing.iv,
+            authTag: existing.authTag,
+          });
+        } catch {
+          throw new HttpError(
+            500,
+            "Unable to decrypt the saved key; paste a new API key or verify ENCRYPTION_KEY",
+          );
+        }
+      } else {
+        throw new HttpError(
+          400,
+          `Enter an API key to test ${input.provider}`,
+        );
+      }
+    }
+
+    const provider = createAiProvider({
+      provider: input.provider,
+      model,
+      apiKey,
+      baseUrl,
+    });
+    const result = await provider.testConnection();
+
+    await recordAiUsage({
+      workspaceId: workspace.id,
+      provider: input.provider,
+      model,
+      action: "TEST_CONNECTION",
+      tokensEstimate: result.ok ? 1 : 0,
+    });
+
+    return Response.json(result);
+  });
+}
