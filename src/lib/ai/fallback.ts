@@ -5,6 +5,7 @@ import {
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 
@@ -19,6 +20,12 @@ export class FallbackProvider implements AiProvider {
 
   async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
     return buildFallbackSummary(messages);
+  }
+
+  async summarizeThreadWithUsage(
+    messages: ThreadMessageInput[],
+  ): Promise<SummarizeThreadResult> {
+    return { text: buildFallbackSummary(messages) };
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

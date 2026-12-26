@@ -15,6 +15,7 @@ import {
   type ProposalPayload,
 } from "@/lib/ai/provider";
 import { HttpError } from "@/lib/errors";
+import { publishWorkspaceEvent } from "@/lib/events";
 import { introducesCycle } from "@/lib/graph";
 import { searchWorkspace } from "@/lib/ingestion";
 import { prisma } from "@/lib/prisma";
@@ -240,18 +241,22 @@ export async function createProposal(input: {
   const usageProvider = engineUsedToProviderType(generated.engineUsed);
   if (usageProvider) {
     const contextText = citations.map((c) => c.quote).join("\n");
+    const hasExactUsage = typeof generated.usage?.totalTokens === "number";
+    const tokensUsed = hasExactUsage
+      ? generated.usage!.totalTokens!
+      : estimateTokens(input.prompt + contextText) +
+        estimateTokens(JSON.stringify(generated.payload));
     await recordAiUsage({
       workspaceId: input.workspaceId,
       provider: usageProvider,
       model: generated.model,
       action: "GENERATE_PROPOSAL",
-      tokensEstimate:
-        estimateTokens(input.prompt + contextText) +
-        estimateTokens(JSON.stringify(generated.payload)),
+      tokensEstimate: tokensUsed,
+      isEstimated: !hasExactUsage,
     });
   }
   try {
-    return await prisma.$transaction(
+    const created = await prisma.$transaction(
       async (tx) => {
         const proposal = await tx.agentProposal.create({
           data: {
@@ -263,7 +268,7 @@ export async function createProposal(input: {
             latencyMs: generated.latencyMs,
           },
         });
-        await tx.auditEvent.create({
+        const audit = await tx.auditEvent.create({
           data: {
             workspaceId: input.workspaceId,
             actorType: "AGENT",
@@ -277,10 +282,16 @@ export async function createProposal(input: {
             },
           },
         });
-        return proposal;
+        return { proposal, audit };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+    await publishWorkspaceEvent(input.workspaceId, {
+      id: created.audit.id,
+      action: "PROPOSAL_CREATED",
+      createdAt: created.audit.createdAt.toISOString(),
+    });
+    return created.proposal;
   } catch (error) {
     if (
       typeof error === "object" &&
@@ -312,14 +323,14 @@ export async function approveProposal(input: {
   if (input.role === WorkspaceRole.VIEWER) {
     throw new HttpError(403, "Viewers cannot approve proposals");
   }
-  return prisma.$transaction(
+  const outcome = await prisma.$transaction(
     async (tx) => {
       const proposal = await tx.agentProposal.findFirst({
         where: { id: input.proposalId, workspaceId: input.workspaceId },
       });
       if (!proposal) throw new HttpError(404, "Proposal not found");
       if (proposal.status !== ProposalStatus.PENDING) {
-        return { proposal, duplicate: true };
+        return { proposal, duplicate: true as const };
       }
       const payload = proposalSchema.parse(
         input.editedPayload ?? proposal.payload,
@@ -351,7 +362,7 @@ export async function approveProposal(input: {
       if (update.count !== 1) {
         throw new HttpError(409, "Proposal was already decided");
       }
-      await tx.auditEvent.create({
+      const audit = await tx.auditEvent.create({
         data: {
           workspaceId: input.workspaceId,
           actorType: "USER",
@@ -372,9 +383,86 @@ export async function approveProposal(input: {
       });
       return {
         proposal: { ...proposal, status: nextStatus, payload },
-        duplicate: false,
+        duplicate: false as const,
+        audit,
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
+  if (!outcome.duplicate && outcome.audit) {
+    await publishWorkspaceEvent(input.workspaceId, {
+      id: outcome.audit.id,
+      action: "PROPOSAL_DECIDED",
+      createdAt: outcome.audit.createdAt.toISOString(),
+    });
+    return { proposal: outcome.proposal, duplicate: false };
+  }
+  return { proposal: outcome.proposal, duplicate: outcome.duplicate };
+}
+
+export async function rejectProposal(input: {
+  workspaceId: string;
+  proposalId: string;
+  actorId: string;
+  requestId: string;
+  role: WorkspaceRole;
+  reason?: string;
+}) {
+  if (input.role === WorkspaceRole.VIEWER) {
+    throw new HttpError(403, "Viewers cannot reject proposals");
+  }
+  const cleanReason = input.reason?.trim() || undefined;
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      const proposal = await tx.agentProposal.findFirst({
+        where: { id: input.proposalId, workspaceId: input.workspaceId },
+      });
+      if (!proposal) throw new HttpError(404, "Proposal not found");
+      if (proposal.status !== ProposalStatus.PENDING) {
+        return { proposal, duplicate: true as const };
+      }
+      const decidedAt = new Date();
+      const update = await tx.agentProposal.updateMany({
+        where: {
+          id: proposal.id,
+          workspaceId: input.workspaceId,
+          status: ProposalStatus.PENDING,
+        },
+        data: { status: ProposalStatus.REJECTED, decidedAt },
+      });
+      if (update.count !== 1) {
+        throw new HttpError(409, "Proposal was already decided");
+      }
+      const audit = await tx.auditEvent.create({
+        data: {
+          workspaceId: input.workspaceId,
+          actorType: "USER",
+          actorId: input.actorId,
+          proposalId: proposal.id,
+          requestId: input.requestId,
+          action: "PROPOSAL_REJECTED",
+          beforeJson: { status: proposal.status },
+          afterJson: {
+            status: ProposalStatus.REJECTED,
+            ...(cleanReason ? { reason: cleanReason } : {}),
+          },
+        },
+      });
+      return {
+        proposal: { ...proposal, status: ProposalStatus.REJECTED, decidedAt },
+        duplicate: false as const,
+        audit,
+      };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+  if (!outcome.duplicate && outcome.audit) {
+    await publishWorkspaceEvent(input.workspaceId, {
+      id: outcome.audit.id,
+      action: "PROPOSAL_DECIDED",
+      createdAt: outcome.audit.createdAt.toISOString(),
+    });
+    return { proposal: outcome.proposal, duplicate: false };
+  }
+  return { proposal: outcome.proposal, duplicate: outcome.duplicate };
 }

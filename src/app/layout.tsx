@@ -9,7 +9,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Meridian — AI Workspace for Teams",
+  title: "Meridian | AI Workspace for Teams",
   description: "A shared AI workspace where teams connect context, track tasks and dependencies, and review AI-drafted actions with human approval.",
 };
 

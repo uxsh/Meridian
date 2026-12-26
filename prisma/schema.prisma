@@ -64,20 +64,23 @@ enum ActorType {
 }
 
 model User {
-  id           String       @id @default(cuid())
-  email        String       @unique
-  displayName  String
-  passwordHash String
-  memberships  Membership[]
-  messages     Message[]
-  createdAt    DateTime     @default(now())
+  id               String              @id @default(cuid())
+  email            String              @unique
+  displayName      String
+  passwordHash     String
+  memberships      Membership[]
+  messages         Message[]
+  updatedAiConfigs WorkspaceAiConfig[] @relation("AiConfigUpdatedBy")
+  createdChannels  Channel[]           @relation("ChannelCreatedBy")
+  readStates       ChannelReadState[]
+  createdAt        DateTime            @default(now())
 }
 
 model Workspace {
-  id          String             @id @default(cuid())
+  id          String              @id @default(cuid())
   name        String
-  slug        String             @unique
-  createdAt   DateTime           @default(now())
+  slug        String              @unique
+  createdAt   DateTime            @default(now())
   members     Membership[]
   projects    Project[]
   tasks       Task[]
@@ -88,6 +91,7 @@ model Workspace {
   aiUsageLogs AiUsageLog[]
   channels    Channel[]
   messages    Message[]
+  readStates  ChannelReadState[]
 }
 
 model Membership {
@@ -226,6 +230,7 @@ model WorkspaceAiConfig {
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   workspace       Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  updatedBy       User           @relation("AiConfigUpdatedBy", fields: [updatedById], references: [id], onDelete: Cascade)
 }
 
 model AiUsageLog {
@@ -235,6 +240,7 @@ model AiUsageLog {
   model          String
   action         String
   tokensEstimate Int
+  isEstimated    Boolean        @default(true)
   createdAt      DateTime       @default(now())
   workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -242,16 +248,18 @@ model AiUsageLog {
 }
 
 model Channel {
-  id          String    @id @default(cuid())
+  id          String             @id @default(cuid())
   workspaceId String
   name        String
   slug        String
-  description String    @default("")
-  isPrivate   Boolean   @default(false)
+  description String             @default("")
+  isPrivate   Boolean            @default(false)
   createdById String
-  createdAt   DateTime  @default(now())
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt   DateTime           @default(now())
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   User               @relation("ChannelCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
   messages    Message[]
+  readStates  ChannelReadState[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, createdAt])
@@ -264,6 +272,8 @@ model Message {
   authorId    String
   parentId    String?
   body        String
+  editedAt    DateTime?
+  deletedAt   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   channel     Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
@@ -275,4 +285,18 @@ model Message {
   @@index([workspaceId, createdAt])
   @@index([channelId, createdAt])
   @@index([parentId, createdAt])
+}
+
+model ChannelReadState {
+  id          String    @id @default(cuid())
+  workspaceId String
+  channelId   String
+  userId      String
+  lastReadAt  DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  channel     Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([workspaceId, userId])
 }

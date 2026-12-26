@@ -6,7 +6,7 @@ import {
 } from "@/lib/ai/provider";
 import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { checkWorkspaceLimit } from "@/lib/rate-limit";
+import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
 import { requireWorkspace } from "@/lib/tenant";
 
 type RouteContext = {
@@ -17,7 +17,7 @@ export async function POST(request: Request, context: RouteContext) {
   return apiHandler(request, async () => {
     const { slug, channelSlug, messageId } = await context.params;
     const { workspace } = await requireWorkspace(slug);
-    if (!checkWorkspaceLimit(workspace.id, "thread_ai", 20)) {
+    if (!(await checkWorkspaceLimitAsync(workspace.id, "thread_ai", 20))) {
       throw new HttpError(429, "Thread AI rate limit exceeded");
     }
 
@@ -28,13 +28,23 @@ export async function POST(request: Request, context: RouteContext) {
     if (!channel) throw new HttpError(404, "Channel not found");
 
     const root = await prisma.message.findFirst({
-      where: { id: messageId, channelId: channel.id, workspaceId: workspace.id },
+      where: {
+        id: messageId,
+        channelId: channel.id,
+        workspaceId: workspace.id,
+        deletedAt: null,
+      },
       include: { author: { select: { displayName: true } } },
     });
     if (!root) throw new HttpError(404, "Thread not found");
 
     const replies = await prisma.message.findMany({
-      where: { parentId: root.id, channelId: channel.id, workspaceId: workspace.id },
+      where: {
+        parentId: root.id,
+        channelId: channel.id,
+        workspaceId: workspace.id,
+        deletedAt: null,
+      },
       orderBy: { createdAt: "asc" },
       include: { author: { select: { displayName: true } } },
     });
@@ -46,17 +56,24 @@ export async function POST(request: Request, context: RouteContext) {
     }));
 
     const provider = await getWorkspaceAiProvider(workspace.id);
-    const summary = await provider.summarizeThread(threadMessages);
+    const result = await provider.summarizeThreadWithUsage(threadMessages);
+    const summary = result.text;
 
     if (provider.providerType !== "FALLBACK") {
-      const totalChars =
-        threadMessages.map((m) => m.body).join("\n").length + summary.length;
+      const hasExactUsage = typeof result.usage?.totalTokens === "number";
+      const transcriptText = threadMessages
+        .map((message) => `${message.authorName}: ${message.body}`)
+        .join("\n");
+      const tokensUsed = hasExactUsage
+        ? result.usage!.totalTokens!
+        : estimateTokens(`${transcriptText}\n${summary}`);
       await recordAiUsage({
         workspaceId: workspace.id,
         provider: provider.providerType,
         model: provider.modelName,
         action: "SUMMARIZE_THREAD",
-        tokensEstimate: estimateTokens("x".repeat(totalChars)),
+        tokensEstimate: tokensUsed,
+        isEstimated: !hasExactUsage,
       });
     }
 
@@ -64,6 +81,8 @@ export async function POST(request: Request, context: RouteContext) {
       summary,
       provider: provider.providerType,
       model: provider.modelName,
+      usage: result.usage,
+      usageEstimated: typeof result.usage?.totalTokens !== "number",
     });
   });
 }

@@ -2,6 +2,7 @@ import { WorkspaceRole } from "@prisma/client";
 import { apiHandler } from "@/lib/api";
 import { slugifyChannelName } from "@/lib/channels";
 import { HttpError } from "@/lib/errors";
+import { publishWorkspaceEvent } from "@/lib/events";
 import { prisma } from "@/lib/prisma";
 import { requireRole, requireWorkspace } from "@/lib/tenant";
 import { channelCreateSchema } from "@/lib/validation";
@@ -11,18 +12,42 @@ type RouteContext = { params: Promise<{ slug: string }> };
 export async function GET(request: Request, context: RouteContext) {
   return apiHandler(request, async () => {
     const { slug } = await context.params;
-    const { workspace } = await requireWorkspace(slug);
-    const channels = await prisma.channel.findMany({
-      where: { workspaceId: workspace.id },
-      orderBy: [{ createdAt: "asc" }],
-      include: {
-        _count: {
-          select: { messages: { where: { parentId: null } } },
+    const { user, workspace } = await requireWorkspace(slug);
+    const [channels, readStates] = await Promise.all([
+      prisma.channel.findMany({
+        where: { workspaceId: workspace.id },
+        orderBy: [{ createdAt: "asc" }],
+        include: {
+          _count: {
+            select: { messages: { where: { parentId: null, deletedAt: null } } },
+          },
         },
-      },
-    });
+      }),
+      prisma.channelReadState.findMany({
+        where: { workspaceId: workspace.id, userId: user.id },
+        select: { channelId: true, lastReadAt: true },
+      }),
+    ]);
+
+    const readMap = new Map(readStates.map((row) => [row.channelId, row.lastReadAt]));
+    const unreadCounts = await Promise.all(
+      channels.map((channel) => {
+        const lastReadAt = readMap.get(channel.id);
+        return prisma.message.count({
+          where: {
+            channelId: channel.id,
+            workspaceId: workspace.id,
+            parentId: null,
+            deletedAt: null,
+            authorId: { not: user.id },
+            ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}),
+          },
+        });
+      }),
+    );
+
     return Response.json({
-      channels: channels.map((channel) => ({
+      channels: channels.map((channel, index) => ({
         id: channel.id,
         name: channel.name,
         slug: channel.slug,
@@ -30,6 +55,7 @@ export async function GET(request: Request, context: RouteContext) {
         isPrivate: channel.isPrivate,
         createdAt: channel.createdAt.toISOString(),
         messageCount: channel._count.messages,
+        unreadCount: unreadCounts[index] ?? 0,
       })),
     });
   });
@@ -50,7 +76,7 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     try {
-      const channel = await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(async (tx) => {
         const created = await tx.channel.create({
           data: {
             workspaceId: workspace.id,
@@ -61,7 +87,7 @@ export async function POST(request: Request, context: RouteContext) {
             createdById: user.id,
           },
         });
-        await tx.auditEvent.create({
+        const audit = await tx.auditEvent.create({
           data: {
             workspaceId: workspace.id,
             actorType: "USER",
@@ -75,8 +101,14 @@ export async function POST(request: Request, context: RouteContext) {
             },
           },
         });
-        return created;
+        return { channel: created, audit };
       });
+      await publishWorkspaceEvent(workspace.id, {
+        id: result.audit.id,
+        action: result.audit.action,
+        createdAt: result.audit.createdAt.toISOString(),
+      });
+      const channel = result.channel;
       return Response.json(
         {
           channel: {

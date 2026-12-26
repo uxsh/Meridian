@@ -32,6 +32,7 @@ export default async function ChannelsIndexPage({ params }: Props) {
       slug={slug}
       currentUserId={context.user.id}
       currentUserName={context.user.displayName}
+      isAdmin={context.membership.role === WorkspaceRole.ADMIN}
       canPost={context.membership.role !== WorkspaceRole.VIEWER}
       initialChannels={[]}
       activeChannel={null}

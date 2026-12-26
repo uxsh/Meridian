@@ -66,11 +66,23 @@ export const proposalSchema = z.discriminatedUnion("type", [
 
 export type ProposalPayload = z.infer<typeof proposalSchema>;
 
+export type AiTokenUsage = {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+};
+
+export type SummarizeThreadResult = {
+  text: string;
+  usage?: AiTokenUsage;
+};
+
 export type ProposalDraft = {
   payload: ProposalPayload;
   engineUsed: EngineUsed;
   model: string;
   latencyMs: number;
+  usage?: AiTokenUsage;
 };
 
 export type ProposalContextCitation = {
@@ -104,6 +116,9 @@ export interface AiProvider {
   readonly modelName: string;
   generateProposal(input: GenerateProposalInput): Promise<ProposalDraft>;
   summarizeThread(messages: ThreadMessageInput[]): Promise<string>;
+  summarizeThreadWithUsage(
+    messages: ThreadMessageInput[],
+  ): Promise<SummarizeThreadResult>;
   testConnection(): Promise<ConnectionTestResult>;
 }
 
@@ -196,7 +211,114 @@ export function parseValidatedProposal(
 }
 
 export function estimateTokens(text: string): number {
-  return Math.max(1, Math.ceil(text.length / 4));
+  const length = text.trim().length;
+  if (length === 0) return 0;
+  return Math.max(1, Math.ceil(length / 4));
+}
+
+const CLOUD_METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.goog",
+]);
+
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+}
+
+function isLocalhostHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return null;
+  const octets = match.slice(1).map((part) => Number(part));
+  if (octets.some((octet) => Number.isNaN(octet) || octet < 0 || octet > 255)) {
+    return null;
+  }
+  return octets as [number, number, number, number];
+}
+
+function isPrivateOrLinkLocalHost(host: string): boolean {
+  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:169.254.169.254)
+  const ipv4Target = host.startsWith("::ffff:") ? host.slice("::ffff:".length) : host;
+  const octets = parseIpv4Octets(ipv4Target);
+  if (octets) {
+    const [a, b] = octets;
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 10) return true; // 10.0.0.0/8 (RFC1918)
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC1918)
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / metadata)
+    return false;
+  }
+  // IPv6 private (ULA fc00::/7) and link-local (fe80::/10)
+  if (/^(fc|fd|fe8|fe9|fea|feb)/i.test(host) && host.includes(":")) {
+    return true;
+  }
+  return false;
+}
+
+export function isMetadataHost(hostname: string): boolean {
+  const host = normalizeHost(hostname);
+  const ipv4Target = host.startsWith("::ffff:") ? host.slice("::ffff:".length) : host;
+  if (CLOUD_METADATA_HOSTS.has(host) || CLOUD_METADATA_HOSTS.has(ipv4Target)) {
+    return true;
+  }
+  const octets = parseIpv4Octets(ipv4Target);
+  return octets !== null && octets[0] === 169 && octets[1] === 254;
+}
+
+export function validateOllamaBaseUrl(
+  raw: string,
+  options?: {
+    nodeEnv?: string;
+    allowPrivate?: boolean;
+  },
+): { ok: true; url: string } | { ok: false; error: string } {
+  const candidate = raw.trim() || DEFAULT_OLLAMA_BASE_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, error: "Invalid provider base URL" };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "Provider base URL must use http or https" };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      error: "Provider base URL must not contain embedded credentials",
+    };
+  }
+
+  const host = normalizeHost(parsed.hostname);
+  const nodeEnv = options?.nodeEnv ?? process.env.NODE_ENV;
+  const allowPrivate =
+    options?.allowPrivate ??
+    process.env.ALLOW_PRIVATE_OLLAMA_URLS?.trim().toLowerCase() === "true";
+
+  // Always block cloud metadata endpoints in production, and block private/link-local
+  // non-localhost addresses unless explicitly opted in.
+  if (nodeEnv === "production") {
+    if (isMetadataHost(host)) {
+      return {
+        ok: false,
+        error: "Cloud metadata and link-local addresses are blocked for Ollama",
+      };
+    }
+    if (!allowPrivate && !isLocalhostHost(host) && isPrivateOrLinkLocalHost(host)) {
+      return {
+        ok: false,
+        error:
+          "Private/RFC1918 Ollama URLs are blocked in production unless ALLOW_PRIVATE_OLLAMA_URLS=true",
+      };
+    }
+  }
+
+  return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
 }
 
 export function normalizeBaseUrl(raw: string, fallbackUrl: string): string {

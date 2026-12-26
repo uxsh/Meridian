@@ -2,7 +2,7 @@ import { apiHandler } from "@/lib/api";
 import { HttpError } from "@/lib/errors";
 import { ingestDocument } from "@/lib/ingestion";
 import { enqueue } from "@/lib/queue";
-import { checkWorkspaceLimit } from "@/lib/rate-limit";
+import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
 import { requireRole } from "@/lib/tenant";
 import { ingestSchema } from "@/lib/validation";
 
@@ -12,7 +12,7 @@ export async function POST(request: Request, context: RouteContext) {
   return apiHandler(request, async (requestId) => {
     const { slug } = await context.params;
     const { user, workspace } = await requireRole(slug, ["ADMIN", "MEMBER"]);
-    if (!checkWorkspaceLimit(workspace.id, "ingest")) {
+    if (!(await checkWorkspaceLimitAsync(workspace.id, "ingest"))) {
       throw new HttpError(429, "Ingestion rate limit exceeded");
     }
     const body: unknown = await request.json();

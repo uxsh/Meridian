@@ -54,7 +54,7 @@ export function DocumentTools({ slug }: { slug: string }) {
 
   return (
     <div className="stack" style={{ marginBottom: 17 }}>
-      <form className="panel stack" style={{ padding: 17 }} onSubmit={ingest}>
+      <form className="panel glass-card-strong stack" style={{ padding: 19 }} onSubmit={ingest}>
         <h2 className="section-title">Add source material</h2>
         <div className="form-row">
           <label className="field" style={{ margin: 0 }}>DOCUMENT TITLE<input name="title" required maxLength={180} placeholder="Launch brief — autumn release" /></label>
@@ -75,7 +75,7 @@ export function DocumentTools({ slug }: { slug: string }) {
       </form>
       {message && <p className="success-message" role="status">{message}</p>}
       {results.length > 0 && (
-        <section className="panel" aria-label="Search results">
+        <section className="panel glass-card-strong" aria-label="Search results">
           {results.map((result) => (
             <article className="doc-item" key={result.chunkId}>
               <div><h3>{result.title}</h3><p>{result.quote}</p></div>

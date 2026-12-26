@@ -11,9 +11,11 @@ import {
   parseValidatedProposal,
   safeErrorMessage,
   type AiProvider,
+  type AiTokenUsage,
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 
@@ -29,6 +31,26 @@ function extractAnthropicText(value: unknown): string | null {
       isRecord(entry) && entry.type === "text" && typeof entry.text === "string",
   );
   return block?.text ?? null;
+}
+
+function extractAnthropicUsage(value: unknown): AiTokenUsage | undefined {
+  if (!isRecord(value) || !isRecord(value.usage)) return undefined;
+  const promptTokens =
+    typeof value.usage.input_tokens === "number"
+      ? value.usage.input_tokens
+      : undefined;
+  const completionTokens =
+    typeof value.usage.output_tokens === "number"
+      ? value.usage.output_tokens
+      : undefined;
+  if (promptTokens === undefined && completionTokens === undefined) {
+    return undefined;
+  }
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0),
+  };
 }
 
 export class AnthropicProvider implements AiProvider {
@@ -59,9 +81,7 @@ export class AnthropicProvider implements AiProvider {
           model: this.modelName,
           max_tokens: 1024,
           system: `${SYSTEM_PROPOSAL_INSTRUCTION} Respond with raw JSON only.`,
-          messages: [
-            { role: "user", content: buildProposalUserPrompt(input) },
-          ],
+          messages: [{ role: "user", content: buildProposalUserPrompt(input) }],
         }),
       });
       if (!response.ok) {
@@ -83,6 +103,7 @@ export class AnthropicProvider implements AiProvider {
         engineUsed: EngineUsed.ANTHROPIC,
         model: this.modelName,
         latencyMs: Date.now() - startedAt,
+        usage: extractAnthropicUsage(body),
       };
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
@@ -98,8 +119,10 @@ export class AnthropicProvider implements AiProvider {
     }
   }
 
-  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
-    if (messages.length === 0) return buildFallbackSummary(messages);
+  async summarizeThreadWithUsage(
+    messages: ThreadMessageInput[],
+  ): Promise<SummarizeThreadResult> {
+    if (messages.length === 0) return { text: buildFallbackSummary(messages) };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
     try {
@@ -115,20 +138,24 @@ export class AnthropicProvider implements AiProvider {
           model: this.modelName,
           max_tokens: 512,
           system: SYSTEM_SUMMARY_INSTRUCTION,
-          messages: [
-            { role: "user", content: formatThreadTranscript(messages) },
-          ],
+          messages: [{ role: "user", content: formatThreadTranscript(messages) }],
         }),
       });
-      if (!response.ok) return buildFallbackSummary(messages);
+      if (!response.ok) return { text: buildFallbackSummary(messages) };
       const body: unknown = await response.json();
       const text = extractAnthropicText(body)?.trim();
-      return text || buildFallbackSummary(messages);
+      if (!text) return { text: buildFallbackSummary(messages) };
+      return { text, usage: extractAnthropicUsage(body) };
     } catch {
-      return buildFallbackSummary(messages);
+      return { text: buildFallbackSummary(messages) };
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
+    const result = await this.summarizeThreadWithUsage(messages);
+    return result.text;
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

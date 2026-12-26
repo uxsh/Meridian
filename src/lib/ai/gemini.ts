@@ -11,9 +11,11 @@ import {
   parseValidatedProposal,
   safeErrorMessage,
   type AiProvider,
+  type AiTokenUsage,
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 
@@ -121,6 +123,31 @@ function extractGeminiText(value: unknown): string | null {
       isRecord(candidate) && typeof candidate.text === "string",
   );
   return part?.text ?? null;
+}
+
+function extractGeminiUsage(value: unknown): AiTokenUsage | undefined {
+  if (!isRecord(value) || !isRecord(value.usageMetadata)) return undefined;
+  const meta = value.usageMetadata;
+  const promptTokens =
+    typeof meta.promptTokenCount === "number" ? meta.promptTokenCount : undefined;
+  const completionTokens =
+    typeof meta.candidatesTokenCount === "number"
+      ? meta.candidatesTokenCount
+      : undefined;
+  const totalTokens =
+    typeof meta.totalTokenCount === "number"
+      ? meta.totalTokenCount
+      : promptTokens !== undefined || completionTokens !== undefined
+        ? (promptTokens ?? 0) + (completionTokens ?? 0)
+        : undefined;
+  if (
+    promptTokens === undefined &&
+    completionTokens === undefined &&
+    totalTokens === undefined
+  ) {
+    return undefined;
+  }
+  return { promptTokens, completionTokens, totalTokens };
 }
 
 async function discoverGeminiModels(
@@ -287,6 +314,7 @@ export class GeminiProvider implements AiProvider {
           engineUsed: EngineUsed.GEMINI,
           model,
           latencyMs: Date.now() - startedAt,
+          usage: extractGeminiUsage(body),
         };
       } catch (error) {
         if (!(error instanceof Error && error.name === "AbortError")) {
@@ -304,8 +332,10 @@ export class GeminiProvider implements AiProvider {
     return buildFallbackDraft(input, startedAt);
   }
 
-  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
-    if (messages.length === 0) return buildFallbackSummary(messages);
+  async summarizeThreadWithUsage(
+    messages: ThreadMessageInput[],
+  ): Promise<SummarizeThreadResult> {
+    if (messages.length === 0) return { text: buildFallbackSummary(messages) };
     const candidates = await this.resolveCandidates();
     const model = candidates[0] ?? this.modelName;
 
@@ -334,15 +364,21 @@ export class GeminiProvider implements AiProvider {
           }),
         },
       );
-      if (!response.ok) return buildFallbackSummary(messages);
+      if (!response.ok) return { text: buildFallbackSummary(messages) };
       const body: unknown = await response.json();
       const text = extractGeminiText(body)?.trim();
-      return text || buildFallbackSummary(messages);
+      if (!text) return { text: buildFallbackSummary(messages) };
+      return { text, usage: extractGeminiUsage(body) };
     } catch {
-      return buildFallbackSummary(messages);
+      return { text: buildFallbackSummary(messages) };
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
+    const result = await this.summarizeThreadWithUsage(messages);
+    return result.text;
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

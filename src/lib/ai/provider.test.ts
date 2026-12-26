@@ -163,6 +163,69 @@ describe("provider-agnostic AI adapters", () => {
     expect(() => new OllamaProvider({ baseUrl: "http://user:pass@localhost:11434" })).toThrow();
   });
 
+  it("blocks cloud metadata and private RFC1918 Ollama targets in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ALLOW_PRIVATE_OLLAMA_URLS", "false");
+
+    expect(() => new OllamaProvider({ baseUrl: "http://169.254.169.254" })).toThrow();
+    expect(() => new OllamaProvider({ baseUrl: "http://metadata.google.internal" })).toThrow();
+    expect(() => new OllamaProvider({ baseUrl: "http://172.16.0.10:11434" })).toThrow();
+    expect(() => new OllamaProvider({ baseUrl: "http://localhost:11434" })).not.toThrow();
+    expect(() => new OllamaProvider({ baseUrl: "http://127.0.0.1:11434" })).not.toThrow();
+  });
+
+  it("extracts real token usage from OpenAI, Anthropic, and Ollama responses", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [{ message: { content: "Short OpenAI summary." } }],
+          usage: { prompt_tokens: 42, completion_tokens: 18, total_tokens: 60 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          content: [{ type: "text", text: "Short Anthropic summary." }],
+          usage: { input_tokens: 30, output_tokens: 15 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          message: { content: "Short Ollama summary." },
+          prompt_eval_count: 25,
+          eval_count: 10,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const openAiSummary = await new OpenAiProvider({
+      apiKey: "sk-test",
+    }).summarizeThreadWithUsage([{ authorName: "Alex", body: "Hello" }]);
+    expect(openAiSummary.usage).toEqual({
+      promptTokens: 42,
+      completionTokens: 18,
+      totalTokens: 60,
+    });
+
+    const anthropicSummary = await new AnthropicProvider({
+      apiKey: "sk-ant-test",
+    }).summarizeThreadWithUsage([{ authorName: "Alex", body: "Hello" }]);
+    expect(anthropicSummary.usage).toEqual({
+      promptTokens: 30,
+      completionTokens: 15,
+      totalTokens: 45,
+    });
+
+    const ollamaSummary = await new OllamaProvider({
+      baseUrl: "http://localhost:11434",
+    }).summarizeThreadWithUsage([{ authorName: "Alex", body: "Hello" }]);
+    expect(ollamaSummary.usage).toEqual({
+      promptTokens: 25,
+      completionTokens: 10,
+      totalTokens: 35,
+    });
+  });
+
   it("getWorkspaceAiProvider decrypts BYOK key in memory and falls back cleanly", async () => {
     vi.stubEnv("ENCRYPTION_KEY", randomBytes(32).toString("hex"));
     vi.stubEnv("GEMINI_API_KEY", "");

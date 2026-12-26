@@ -32,7 +32,7 @@ export function WorkspaceNav({ slug, isAdmin = false }: { slug: string; isAdmin?
                 const active = pathname === href || pathname.startsWith(`${href}/`);
                 return (
                   <Link
-                    className={`nav-link${active ? " active" : ""}`}
+                    className={`nav-link${active ? " active nav-pill-active" : ""}`}
                     href={href}
                     key={link.slug}
                     aria-current={active ? "page" : undefined}

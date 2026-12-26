@@ -10,11 +10,13 @@ import {
   estimateTokens,
   proposalSchema,
   type AiProvider,
+  type AiTokenUsage,
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalContextCitation,
   type ProposalDraft,
   type ProposalPayload,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 import { decryptSecret, hasConfiguredSecret } from "@/lib/crypto";
@@ -32,11 +34,13 @@ export {
   estimateTokens,
   proposalSchema,
   type AiProvider,
+  type AiTokenUsage,
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalContextCitation,
   type ProposalDraft,
   type ProposalPayload,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 };
 
@@ -99,6 +103,7 @@ export async function recordAiUsage(input: {
   model: string;
   action: string;
   tokensEstimate: number;
+  isEstimated?: boolean;
 }): Promise<void> {
   try {
     await prisma.aiUsageLog.create({
@@ -108,6 +113,7 @@ export async function recordAiUsage(input: {
         model: input.model.slice(0, 120),
         action: input.action.slice(0, 64),
         tokensEstimate: Math.max(0, Math.round(input.tokensEstimate)),
+        isEstimated: input.isEstimated ?? true,
       },
     });
   } catch (error) {

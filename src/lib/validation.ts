@@ -1,5 +1,6 @@
 import { AiProviderType, DocumentKind, TaskStatus } from "@prisma/client";
 import { z } from "zod";
+import { validateOllamaBaseUrl } from "@/lib/ai/types";
 
 export const loginSchema = z.object({
   email: z.string().email().max(254),
@@ -49,20 +50,46 @@ const safeHttpUrlSchema = z
     }
   }, "Base URL must be a valid http or https URL without embedded credentials");
 
-export const aiConfigUpdateSchema = z.object({
-  provider: z.nativeEnum(AiProviderType),
-  model: z.string().trim().min(1).max(120),
-  baseUrl: safeHttpUrlSchema.optional().nullable(),
-  apiKey: z.string().trim().max(500).optional(),
-  isActive: z.boolean().optional(),
-});
+export const aiConfigUpdateSchema = z
+  .object({
+    provider: z.nativeEnum(AiProviderType),
+    model: z.string().trim().min(1).max(120),
+    baseUrl: safeHttpUrlSchema.optional().nullable(),
+    apiKey: z.string().trim().max(500).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.provider === AiProviderType.OLLAMA && data.baseUrl) {
+      const check = validateOllamaBaseUrl(data.baseUrl);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["baseUrl"],
+          message: check.error,
+        });
+      }
+    }
+  });
 
-export const aiTestConnectionSchema = z.object({
-  provider: z.nativeEnum(AiProviderType),
-  model: z.string().trim().max(120).optional(),
-  baseUrl: safeHttpUrlSchema.optional().nullable(),
-  apiKey: z.string().trim().max(500).optional(),
-});
+export const aiTestConnectionSchema = z
+  .object({
+    provider: z.nativeEnum(AiProviderType),
+    model: z.string().trim().max(120).optional(),
+    baseUrl: safeHttpUrlSchema.optional().nullable(),
+    apiKey: z.string().trim().max(500).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.provider === AiProviderType.OLLAMA && data.baseUrl) {
+      const check = validateOllamaBaseUrl(data.baseUrl);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["baseUrl"],
+          message: check.error,
+        });
+      }
+    }
+  });
 
 export const channelCreateSchema = z.object({
   name: z.string().trim().min(2).max(64),
@@ -73,4 +100,12 @@ export const channelCreateSchema = z.object({
 export const messageCreateSchema = z.object({
   body: z.string().trim().min(1).max(8000),
   parentId: z.string().min(1).optional().nullable(),
+});
+
+export const messageUpdateSchema = z.object({
+  body: z.string().trim().min(1).max(8000),
+});
+
+export const proposalRejectSchema = z.object({
+  reason: z.string().trim().max(1000).optional(),
 });

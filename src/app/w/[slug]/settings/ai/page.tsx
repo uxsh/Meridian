@@ -102,6 +102,7 @@ export default async function AiSettingsPage({ params }: Props) {
           model: row.model,
           action: row.action,
           tokensEstimate: row.tokensEstimate,
+          isEstimated: row.isEstimated,
           createdAt: row.createdAt.toISOString(),
         }))}
       />

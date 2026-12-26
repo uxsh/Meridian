@@ -5,7 +5,7 @@ import { formatThreadPrompt } from "@/lib/channels";
 import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { createProposal } from "@/lib/proposals";
-import { checkWorkspaceLimit } from "@/lib/rate-limit";
+import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
 import { requireRole } from "@/lib/tenant";
 
 type RouteContext = {
@@ -19,7 +19,7 @@ export async function POST(request: Request, context: RouteContext) {
       WorkspaceRole.ADMIN,
       WorkspaceRole.MEMBER,
     ]);
-    if (!checkWorkspaceLimit(workspace.id, "thread_ai", 20)) {
+    if (!(await checkWorkspaceLimitAsync(workspace.id, "thread_ai", 20))) {
       throw new HttpError(429, "Thread AI rate limit exceeded");
     }
 
@@ -30,13 +30,23 @@ export async function POST(request: Request, context: RouteContext) {
     if (!channel) throw new HttpError(404, "Channel not found");
 
     const root = await prisma.message.findFirst({
-      where: { id: messageId, channelId: channel.id, workspaceId: workspace.id },
+      where: {
+        id: messageId,
+        channelId: channel.id,
+        workspaceId: workspace.id,
+        deletedAt: null,
+      },
       include: { author: { select: { displayName: true } } },
     });
     if (!root) throw new HttpError(404, "Thread not found");
 
     const replies = await prisma.message.findMany({
-      where: { parentId: root.id, channelId: channel.id, workspaceId: workspace.id },
+      where: {
+        parentId: root.id,
+        channelId: channel.id,
+        workspaceId: workspace.id,
+        deletedAt: null,
+      },
       orderBy: { createdAt: "asc" },
       include: { author: { select: { displayName: true } } },
     });

@@ -12,9 +12,11 @@ import {
   parseValidatedProposal,
   safeErrorMessage,
   type AiProvider,
+  type AiTokenUsage,
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 
@@ -29,6 +31,32 @@ function extractOpenAiContent(value: unknown): string | null {
   const first: unknown = value.choices[0];
   if (!isRecord(first) || !isRecord(first.message)) return null;
   return typeof first.message.content === "string" ? first.message.content : null;
+}
+
+function extractOpenAiUsage(value: unknown): AiTokenUsage | undefined {
+  if (!isRecord(value) || !isRecord(value.usage)) return undefined;
+  const promptTokens =
+    typeof value.usage.prompt_tokens === "number"
+      ? value.usage.prompt_tokens
+      : undefined;
+  const completionTokens =
+    typeof value.usage.completion_tokens === "number"
+      ? value.usage.completion_tokens
+      : undefined;
+  const totalTokens =
+    typeof value.usage.total_tokens === "number"
+      ? value.usage.total_tokens
+      : promptTokens !== undefined || completionTokens !== undefined
+        ? (promptTokens ?? 0) + (completionTokens ?? 0)
+        : undefined;
+  if (
+    promptTokens === undefined &&
+    completionTokens === undefined &&
+    totalTokens === undefined
+  ) {
+    return undefined;
+  }
+  return { promptTokens, completionTokens, totalTokens };
 }
 
 export class OpenAiProvider implements AiProvider {
@@ -84,6 +112,7 @@ export class OpenAiProvider implements AiProvider {
         engineUsed: EngineUsed.OPENAI,
         model: this.modelName,
         latencyMs: Date.now() - startedAt,
+        usage: extractOpenAiUsage(body),
       };
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
@@ -99,8 +128,10 @@ export class OpenAiProvider implements AiProvider {
     }
   }
 
-  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
-    if (messages.length === 0) return buildFallbackSummary(messages);
+  async summarizeThreadWithUsage(
+    messages: ThreadMessageInput[],
+  ): Promise<SummarizeThreadResult> {
+    if (messages.length === 0) return { text: buildFallbackSummary(messages) };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
     try {
@@ -120,15 +151,21 @@ export class OpenAiProvider implements AiProvider {
           ],
         }),
       });
-      if (!response.ok) return buildFallbackSummary(messages);
+      if (!response.ok) return { text: buildFallbackSummary(messages) };
       const body: unknown = await response.json();
       const text = extractOpenAiContent(body)?.trim();
-      return text || buildFallbackSummary(messages);
+      if (!text) return { text: buildFallbackSummary(messages) };
+      return { text, usage: extractOpenAiUsage(body) };
     } catch {
-      return buildFallbackSummary(messages);
+      return { text: buildFallbackSummary(messages) };
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
+    const result = await this.summarizeThreadWithUsage(messages);
+    return result.text;
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

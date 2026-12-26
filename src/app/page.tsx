@@ -4,7 +4,7 @@ import { ThemeToggle } from "@/app/components/theme-toggle";
 export default function Home() {
   return (
     <main className="landing">
-      <header className="landing-top">
+      <header className="landing-top glass-header">
         <Link className="wordmark" href="/">
           <span className="wordmark-mark">M</span>
           Meridian
@@ -40,7 +40,7 @@ export default function Home() {
             <span className="landing-action-note">A clearer view of work, for the whole team.</span>
           </div>
         </div>
-        <aside className="landing-hero-aside" aria-label="Meridian at a glance">
+        <aside className="landing-hero-aside glass-card" aria-label="Meridian at a glance">
           <p className="landing-aside-label">A SHARED OPERATING PICTURE</p>
           <div className="landing-aside-item">
             <span>01</span>
@@ -76,7 +76,7 @@ export default function Home() {
           </p>
         </div>
         <div className="landing-feature-grid">
-          <article className="landing-feature">
+          <article className="landing-feature glass-card">
             <span className="landing-feature-number">01 / CONTEXT</span>
             <h3>Start with the full picture.</h3>
             <p>
@@ -84,7 +84,7 @@ export default function Home() {
               shared record your team can search and cite.
             </p>
           </article>
-          <article className="landing-feature">
+          <article className="landing-feature glass-card">
             <span className="landing-feature-number">02 / DECISIONS</span>
             <h3>Keep people in control.</h3>
             <p>
@@ -92,7 +92,7 @@ export default function Home() {
               reviews each proposal before it changes the work.
             </p>
           </article>
-          <article className="landing-feature">
+          <article className="landing-feature glass-card">
             <span className="landing-feature-number">03 / DELIVERY</span>
             <h3>Make dependencies clear.</h3>
             <p>
@@ -119,7 +119,7 @@ export default function Home() {
         </ul>
       </section>
 
-      <section className="landing-cta" aria-labelledby="landing-cta-title">
+      <section className="landing-cta glass-card" aria-labelledby="landing-cta-title">
         <div>
           <p className="eyebrow">A BETTER WAY TO MOVE FORWARD</p>
           <h2 id="landing-cta-title">Bring your team into focus.</h2>

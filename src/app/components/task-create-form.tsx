@@ -51,8 +51,8 @@ export function TaskCreateForm({ slug }: { slug: string }) {
 
   return (
     <form
-      className="panel stack"
-      style={{ padding: 17 }}
+      className="panel glass-card-strong stack"
+      style={{ padding: 19 }}
       ref={formRef}
       onSubmit={(event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();

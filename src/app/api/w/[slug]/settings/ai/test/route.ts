@@ -9,7 +9,7 @@ import {
 import { decryptSecret, hasConfiguredSecret } from "@/lib/crypto";
 import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { checkWorkspaceLimit } from "@/lib/rate-limit";
+import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
 import { requireRole } from "@/lib/tenant";
 import { aiTestConnectionSchema } from "@/lib/validation";
 
@@ -19,7 +19,7 @@ export async function POST(request: Request, context: RouteContext) {
   return apiHandler(request, async () => {
     const { slug } = await context.params;
     const { workspace } = await requireRole(slug, [WorkspaceRole.ADMIN]);
-    if (!checkWorkspaceLimit(workspace.id, "ai_test", 15)) {
+    if (!(await checkWorkspaceLimitAsync(workspace.id, "ai_test", 15))) {
       throw new HttpError(429, "Connection test rate limit exceeded");
     }
 
@@ -75,6 +75,7 @@ export async function POST(request: Request, context: RouteContext) {
       model,
       action: "TEST_CONNECTION",
       tokensEstimate: result.ok ? 1 : 0,
+      isEstimated: true,
     });
 
     return Response.json(result);

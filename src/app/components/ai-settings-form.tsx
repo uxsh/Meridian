@@ -22,6 +22,7 @@ type UsageRow = {
   model: string;
   action: string;
   tokensEstimate: number;
+  isEstimated: boolean;
   createdAt: string;
 };
 
@@ -221,7 +222,7 @@ export function AiSettingsForm({
 
   return (
     <div className="overview-grid">
-      <form className="panel stack" style={{ padding: 22 }} onSubmit={handleSave}>
+      <form className="panel glass-card-strong stack" style={{ padding: 22 }} onSubmit={handleSave}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h2 className="section-title">Provider configuration</h2>
@@ -349,23 +350,23 @@ export function AiSettingsForm({
       </form>
 
       <div className="stack">
-        <section className="panel">
+        <section className="panel glass-card-strong">
           <div className="panel-head">
             <h2>Usage summary</h2>
             <span className="tabular">{totalRequests} CALLS</span>
           </div>
           <div style={{ padding: 20 }}>
-            <div className="metric-label">Estimated tokens</div>
+            <div className="metric-label">Tokens (exact + estimated)</div>
             <div className="metric-value tabular" style={{ marginTop: 8, fontSize: 34 }}>
               {totalTokensEstimate.toLocaleString()}
             </div>
             <p style={{ margin: "8px 0 0", color: "var(--muted)", fontSize: 12 }}>
-              Tracked without storing raw prompts, message bodies, or API keys.
+              Uses exact provider token counts when returned and estimates otherwise. Never stores raw prompts, message bodies, or API keys.
             </p>
           </div>
         </section>
 
-        <section className="panel">
+        <section className="panel glass-card-strong">
           <div className="panel-head">
             <h2>Recent AI activity</h2>
             <span>LAST {recentUsage.length}</span>
@@ -382,7 +383,9 @@ export function AiSettingsForm({
                     <strong style={{ fontSize: 13 }}>{row.action.replaceAll("_", " ").toLowerCase()}</strong>
                     <span>{row.provider} · {row.model}</span>
                   </div>
-                  <span className="pill tabular">{row.tokensEstimate} tok</span>
+                  <span className="pill tabular">
+                    {row.tokensEstimate} tok{row.isEstimated ? " (est.)" : ""}
+                  </span>
                   <span className="tabular" style={{ fontSize: 11, color: "var(--muted)" }}>
                     {new Date(row.createdAt).toLocaleDateString()}
                   </span>

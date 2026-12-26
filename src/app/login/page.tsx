@@ -5,7 +5,7 @@ import { ThemeToggle } from "@/app/components/theme-toggle";
 export default function LoginPage() {
   return (
     <main className="login-wrap">
-      <section className="login-card">
+      <section className="login-card glass-card">
         <div className="login-card-top">
           <Link className="wordmark" href="/">
             <span className="wordmark-mark">M</span> Meridian

@@ -9,13 +9,15 @@ import {
   buildProposalUserPrompt,
   formatThreadTranscript,
   isRecord,
-  normalizeBaseUrl,
   parseValidatedProposal,
   safeErrorMessage,
+  validateOllamaBaseUrl,
   type AiProvider,
+  type AiTokenUsage,
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 
@@ -30,14 +32,39 @@ function extractOllamaText(value: unknown): string | null {
   return typeof value.response === "string" ? value.response : null;
 }
 
+function extractOllamaUsage(value: unknown): AiTokenUsage | undefined {
+  if (!isRecord(value)) return undefined;
+  const promptTokens =
+    typeof value.prompt_eval_count === "number"
+      ? value.prompt_eval_count
+      : undefined;
+  const completionTokens =
+    typeof value.eval_count === "number" ? value.eval_count : undefined;
+  if (promptTokens === undefined && completionTokens === undefined) {
+    return undefined;
+  }
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0),
+  };
+}
+
 export class OllamaProvider implements AiProvider {
   readonly providerType = AiProviderType.OLLAMA;
   readonly modelName: string;
   private readonly baseUrl: string;
 
   constructor(options: { model?: string | null; baseUrl?: string | null }) {
-    this.modelName = options.model?.trim() || DEFAULT_PROVIDER_MODELS[AiProviderType.OLLAMA];
-    this.baseUrl = normalizeBaseUrl(options.baseUrl ?? "", DEFAULT_OLLAMA_BASE_URL);
+    this.modelName =
+      options.model?.trim() || DEFAULT_PROVIDER_MODELS[AiProviderType.OLLAMA];
+    const validated = validateOllamaBaseUrl(
+      options.baseUrl ?? DEFAULT_OLLAMA_BASE_URL,
+    );
+    if (!validated.ok) {
+      throw new Error(validated.error);
+    }
+    this.baseUrl = validated.url;
   }
 
   async generateProposal(input: GenerateProposalInput): Promise<ProposalDraft> {
@@ -76,6 +103,7 @@ export class OllamaProvider implements AiProvider {
         engineUsed: EngineUsed.OLLAMA,
         model: this.modelName,
         latencyMs: Date.now() - startedAt,
+        usage: extractOllamaUsage(body),
       };
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
@@ -91,8 +119,10 @@ export class OllamaProvider implements AiProvider {
     }
   }
 
-  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
-    if (messages.length === 0) return buildFallbackSummary(messages);
+  async summarizeThreadWithUsage(
+    messages: ThreadMessageInput[],
+  ): Promise<SummarizeThreadResult> {
+    if (messages.length === 0) return { text: buildFallbackSummary(messages) };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
     try {
@@ -109,15 +139,21 @@ export class OllamaProvider implements AiProvider {
           ],
         }),
       });
-      if (!response.ok) return buildFallbackSummary(messages);
+      if (!response.ok) return { text: buildFallbackSummary(messages) };
       const body: unknown = await response.json();
       const text = extractOllamaText(body)?.trim();
-      return text || buildFallbackSummary(messages);
+      if (!text) return { text: buildFallbackSummary(messages) };
+      return { text, usage: extractOllamaUsage(body) };
     } catch {
-      return buildFallbackSummary(messages);
+      return { text: buildFallbackSummary(messages) };
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
+    const result = await this.summarizeThreadWithUsage(messages);
+    return result.text;
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

@@ -47,6 +47,10 @@ export const envSchema = z.object({
     .string()
     .optional()
     .transform((value) => (value?.trim() ? value.trim() : undefined)),
+  ALLOW_PRIVATE_OLLAMA_URLS: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() === "true"),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

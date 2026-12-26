@@ -16,6 +16,8 @@ export type SerializedMessage = {
   parentId: string | null;
   body: string;
   replyCount: number;
+  editedAt?: string | null;
+  deletedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -28,6 +30,7 @@ export type SerializedChannel = {
   isPrivate: boolean;
   createdAt: string;
   messageCount: number;
+  unreadCount?: number;
 };
 
 export function formatThreadPrompt(
