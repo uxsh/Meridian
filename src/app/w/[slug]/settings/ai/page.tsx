@@ -20,21 +20,23 @@ export default async function AiSettingsPage({ params }: Props) {
 
   if (context.membership.role !== WorkspaceRole.ADMIN) {
     return (
-      <main className="content">
-        <div className="page-heading">
-          <div>
-            <p className="eyebrow">403 / ADMIN ACCESS REQUIRED</p>
-            <h1>AI provider settings</h1>
-            <p>
-              Only workspace admins can manage encrypted API keys and provider configuration.
-            </p>
+      <main className="workspace-pane">
+        <div className="content">
+          <div className="page-heading">
+            <div>
+              <p className="eyebrow">403 / ADMIN ACCESS REQUIRED</p>
+              <h1>AI provider settings</h1>
+              <p>
+                Only workspace admins can manage encrypted API keys and provider configuration.
+              </p>
+            </div>
           </div>
+          <section className="panel glass-card-strong" style={{ padding: 24, maxWidth: 640 }}>
+            <div className="callout">
+              Your current role is <strong>{context.membership.role}</strong>. Ask a workspace Admin to configure or rotate the BYOK provider key for this workspace.
+            </div>
+          </section>
         </div>
-        <section className="panel" style={{ padding: 24, maxWidth: 640 }}>
-          <div className="callout">
-            Your current role is <strong>{context.membership.role}</strong>. Ask a workspace Admin to configure or rotate the BYOK provider key for this workspace.
-          </div>
-        </section>
       </main>
     );
   }
@@ -81,31 +83,33 @@ export default async function AiSettingsPage({ params }: Props) {
       };
 
   return (
-    <main className="content">
-      <div className="page-heading">
-        <div>
-          <p className="eyebrow">BYOK VAULT / AES-256-GCM</p>
-          <h1>AI provider settings</h1>
-          <p>
-            Bring your own Gemini, OpenAI, Anthropic, or self-hosted Ollama model. Every key change is recorded in the append-only audit log.
-          </p>
+    <main className="workspace-pane">
+      <div className="content">
+        <div className="page-heading">
+          <div>
+            <p className="eyebrow">BYOK VAULT / AES-256-GCM</p>
+            <h1>AI provider settings</h1>
+            <p>
+              Bring your own Gemini, OpenAI, Anthropic, or self-hosted Ollama model. Every key change is recorded in the append-only audit log.
+            </p>
+          </div>
         </div>
+        <AiSettingsForm
+          slug={slug}
+          initialConfig={initialConfig}
+          totalRequests={usageTotals._count.id}
+          totalTokensEstimate={usageTotals._sum.tokensEstimate ?? 0}
+          recentUsage={recentUsage.map((row) => ({
+            id: row.id,
+            provider: row.provider,
+            model: row.model,
+            action: row.action,
+            tokensEstimate: row.tokensEstimate,
+            isEstimated: row.isEstimated,
+            createdAt: row.createdAt.toISOString(),
+          }))}
+        />
       </div>
-      <AiSettingsForm
-        slug={slug}
-        initialConfig={initialConfig}
-        totalRequests={usageTotals._count.id}
-        totalTokensEstimate={usageTotals._sum.tokensEstimate ?? 0}
-        recentUsage={recentUsage.map((row) => ({
-          id: row.id,
-          provider: row.provider,
-          model: row.model,
-          action: row.action,
-          tokensEstimate: row.tokensEstimate,
-          isEstimated: row.isEstimated,
-          createdAt: row.createdAt.toISOString(),
-        }))}
-      />
     </main>
   );
 }

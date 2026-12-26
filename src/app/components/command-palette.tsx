@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 
 type ChannelLink = {
@@ -176,16 +177,18 @@ export function CommandPalette({
         <kbd>⌘K</kbd>
       </button>
 
-      {open && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Quick switcher and workspace search"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setOpen(false);
-          }}
-        >
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Quick switcher and workspace search"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setOpen(false);
+            }}
+          >
           <div className="palette-card">
             <div className="palette-input-wrap">
               <span aria-hidden="true" style={{ color: "var(--muted)" }}>⌕</span>
@@ -250,8 +253,9 @@ export function CommandPalette({
               ))}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </>
   );
 }

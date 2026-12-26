@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { LoginForm } from "@/app/components/login-form";
+import { MeridianIcon } from "@/app/components/meridian-icon";
 import { ThemeToggle } from "@/app/components/theme-toggle";
 
 export default function LoginPage() {
@@ -8,7 +9,7 @@ export default function LoginPage() {
       <section className="login-card glass-card">
         <div className="login-card-top">
           <Link className="wordmark" href="/">
-            <span className="wordmark-mark">M</span> Meridian
+            <MeridianIcon size={28} /> Meridian
           </Link>
           <ThemeToggle />
         </div>

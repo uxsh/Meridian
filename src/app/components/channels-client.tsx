@@ -922,14 +922,14 @@ export function ChannelsWorkspace({
             </div>
 
             {canPost ? (
-              <form className="composer" onSubmit={handleSendMessage}>
+              <form className="composer glass-pill" onSubmit={handleSendMessage}>
                 <div className="composer-row">
                   <textarea
                     value={composerBody}
                     onChange={(event) => setComposerBody(event.currentTarget.value)}
                     placeholder={`Message #${activeChannel.name}…`}
                     aria-label={`Message #${activeChannel.name}`}
-                    rows={2}
+                    rows={1}
                     maxLength={8000}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey) {
@@ -942,21 +942,25 @@ export function ChannelsWorkspace({
                     className="button button-primary"
                     type="submit"
                     disabled={!composerBody.trim()}
+                    aria-label="Send message"
+                    style={{ minHeight: 34, padding: "0 14px" }}
                   >
-                    Send
+                    ↑
                   </button>
                 </div>
-                <div className="composer-footer">
-                  <span>Enter to send · Shift+Enter for newline</span>
-                  {sendError && (
-                    <span className="form-error" role="alert">
-                      {sendError}
-                    </span>
-                  )}
-                </div>
+                {(sendError || composerBody.length > 0) && (
+                  <div className="composer-footer">
+                    <span>Enter to send · Shift+Enter for newline</span>
+                    {sendError && (
+                      <span className="form-error" role="alert">
+                        {sendError}
+                      </span>
+                    )}
+                  </div>
+                )}
               </form>
             ) : (
-              <div className="composer">
+              <div className="composer glass-pill">
                 <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
                   Viewers have read-only access to channel messages. You can still summarize threads.
                 </p>
@@ -1101,35 +1105,35 @@ export function ChannelsWorkspace({
             </div>
 
             {canPost && (
-              <form
-                className="composer"
-                style={{ padding: "12px 16px" }}
-                onSubmit={handleSendReply}
-              >
-                <div className="composer-row">
-                  <textarea
-                    value={replyBody}
-                    onChange={(event) => setReplyBody(event.currentTarget.value)}
-                    placeholder="Reply to thread…"
-                    aria-label="Reply to thread"
-                    rows={2}
-                    maxLength={8000}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        event.currentTarget.form?.requestSubmit();
-                      }
-                    }}
-                  />
-                  <button
-                    className="button button-primary"
-                    type="submit"
-                    disabled={!replyBody.trim()}
-                  >
-                    Reply
-                  </button>
-                </div>
-              </form>
+              <div style={{ padding: "8px 12px 12px" }}>
+                <form className="composer glass-pill" onSubmit={handleSendReply}>
+                  <div className="composer-row">
+                    <textarea
+                      value={replyBody}
+                      onChange={(event) => setReplyBody(event.currentTarget.value)}
+                      placeholder="Reply to thread…"
+                      aria-label="Reply to thread"
+                      rows={1}
+                      maxLength={8000}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        }
+                      }}
+                    />
+                    <button
+                      className="button button-primary"
+                      type="submit"
+                      disabled={!replyBody.trim()}
+                      aria-label="Send reply"
+                      style={{ minHeight: 32, padding: "0 12px" }}
+                    >
+                      ↑
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
           </div>
         </aside>

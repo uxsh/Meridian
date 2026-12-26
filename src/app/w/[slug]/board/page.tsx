@@ -20,29 +20,31 @@ export default async function BoardPage({ params }: Props) {
     orderBy: [{ dueAt: "asc" }, { createdAt: "asc" }],
   });
   return (
-    <main className="content">
-      <div className="page-heading">
-        <div><p className="eyebrow">THE WORK, AT A GLANCE</p><h1>Task board</h1><p>Dependencies make the sequence visible. Risk follows the work downstream.</p></div>
+    <main className="workspace-pane">
+      <div className="content">
+        <div className="page-heading">
+          <div><p className="eyebrow">THE WORK, AT A GLANCE</p><h1>Task board</h1><p>Dependencies make the sequence visible. Risk follows the work downstream.</p></div>
+        </div>
+        <section className="board" aria-label="Task board">
+          {columns.map((column) => {
+            const items = tasks.filter((task) => task.status === column.status);
+            return (
+              <div className="board-column" key={column.status}>
+                <div className="board-column-head">{column.label}<span className="tabular">{String(items.length).padStart(2, "0")}</span></div>
+                {items.map((task) => (
+                  <article className="board-task glass-card-strong" key={task.id}>
+                    <strong>{task.title}</strong>
+                    <small>{task.blockers.length ? `${task.blockers.length} blocker(s) · ` : ""}{task.riskState.replace("_", " ")}</small>
+                    {task.dueAt && <small className="tabular" style={{ display: "block", marginTop: 7 }}>Due {task.dueAt.toLocaleDateString()}</small>}
+                  </article>
+                ))}
+                {items.length === 0 && <p className="empty-state">Nothing here yet.</p>}
+              </div>
+            );
+          })}
+        </section>
+        <div style={{ maxWidth: 620, marginTop: 8 }}><TaskCreateForm slug={slug} /></div>
       </div>
-      <section className="board" aria-label="Task board">
-        {columns.map((column) => {
-          const items = tasks.filter((task) => task.status === column.status);
-          return (
-            <div className="board-column" key={column.status}>
-              <div className="board-column-head">{column.label}<span className="tabular">{String(items.length).padStart(2, "0")}</span></div>
-              {items.map((task) => (
-                <article className="board-task" key={task.id}>
-                  <strong>{task.title}</strong>
-                  <small>{task.blockers.length ? `${task.blockers.length} blocker(s) · ` : ""}{task.riskState.replace("_", " ")}</small>
-                  {task.dueAt && <small className="tabular" style={{ display: "block", marginTop: 7 }}>Due {task.dueAt.toLocaleDateString()}</small>}
-                </article>
-              ))}
-              {items.length === 0 && <p className="empty-state">Nothing here yet.</p>}
-            </div>
-          );
-        })}
-      </section>
-      <div style={{ maxWidth: 620, marginTop: 23 }}><TaskCreateForm slug={slug} /></div>
     </main>
   );
 }

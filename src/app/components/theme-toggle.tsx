@@ -7,7 +7,7 @@ export function ThemeToggle() {
 
   useEffect(() => {
     const stored = window.localStorage.getItem("meridian-theme");
-    const isDark = stored === "dark";
+    const isDark = stored !== "light";
     document.documentElement.classList.toggle("dark", isDark);
     if (buttonRef.current) {
       buttonRef.current.textContent = isDark ? "◐" : "◑";
