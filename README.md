@@ -1,4 +1,4 @@
-# Meridian | Open-Source, Multi-Tenant AI Workspace for Teams
+# Meridian | Open-Source, Multi-Tenant AI Workspace for Teams 
 
 Meridian is an open-source, multi-tenant **AI workspace** built with Next.js, TypeScript, Tailwind CSS, PostgreSQL, Prisma, Zod, Redis/BullMQ, and Server-Sent Events (SSE). It brings together real-time team channels and threads, task dependency management, shared documents, Bring-Your-Own-Key (BYOK) AI providers, human-approved proposals, and an append-only audit trail.
 
