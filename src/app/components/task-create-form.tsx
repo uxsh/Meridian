@@ -4,10 +4,21 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
+import { useToast } from "@/app/components/toast-provider";
+
 type Duplicate = { id: string; title: string; overlap: number };
 
-export function TaskCreateForm({ slug }: { slug: string }) {
+export function TaskCreateForm({
+  slug,
+  onCreated,
+  embedded = false,
+}: {
+  slug: string;
+  onCreated?: () => void;
+  embedded?: boolean;
+}) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const [duplicates, setDuplicates] = useState<Duplicate[]>([]);
   const [notice, setNotice] = useState("");
   const [isError, setIsError] = useState(false);
@@ -51,16 +62,21 @@ export function TaskCreateForm({ slug }: { slug: string }) {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
         setIsError(true);
-        setNotice(body.error ?? "Could not create task.");
+        const msg = body.error ?? "Could not create task.";
+        setNotice(msg);
+        pushToast(msg, "error");
         return;
       }
       setDuplicates([]);
       setNotice("Task created.");
+      pushToast("Task created.", "success");
       form.reset();
       router.refresh();
+      onCreated?.();
     } catch {
       setIsError(true);
       setNotice("Network error while creating task.");
+      pushToast("Network error while creating task.", "error");
     } finally {
       setBusy(false);
     }
@@ -68,15 +84,15 @@ export function TaskCreateForm({ slug }: { slug: string }) {
 
   return (
     <form
-      className="panel glass-card-strong stack"
-      style={{ padding: 19 }}
+      className={embedded ? "stack" : "panel glass-card-strong stack"}
+      style={embedded ? undefined : { padding: 19 }}
       ref={formRef}
       onSubmit={(event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         void create(event.currentTarget);
       }}
     >
-      <h2 className="section-title">Add a task</h2>
+      {!embedded && <h2 className="section-title">Add a task</h2>}
       <label className="field" style={{ margin: 0 }}>
         TASK TITLE
         <input name="title" required maxLength={180} disabled={busy} placeholder="What needs to move forward?" />

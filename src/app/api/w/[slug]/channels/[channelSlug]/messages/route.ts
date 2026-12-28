@@ -4,21 +4,108 @@ import { getAccessibleChannel } from "@/lib/channel-access";
 import { aggregateReactions } from "@/lib/channels";
 import { HttpError } from "@/lib/errors";
 import { publishWorkspaceEvent } from "@/lib/events";
+import { syncMessageMentions } from "@/lib/mentions";
 import { prisma } from "@/lib/prisma";
 import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
-import { requireRole, requireWorkspace } from "@/lib/tenant";
+import { maybeTriggerSchedulerTick } from "@/lib/scheduler";
+import { requireWorkspace } from "@/lib/tenant";
 import { messageCreateSchema } from "@/lib/validation";
+import { dispatchWorkspaceWebhooks } from "@/lib/webhooks";
 
 type RouteContext = { params: Promise<{ slug: string; channelSlug: string }> };
+
+function serializeMessage(
+  message: {
+    id: string;
+    channelId: string;
+    workspaceId: string;
+    authorId: string;
+    author: { displayName: string };
+    parentId: string | null;
+    body: string;
+    pinnedAt: Date | null;
+    pinnedById: string | null;
+    forwardedFromId?: string | null;
+    forwardedAuthorName?: string | null;
+    forwardedChannelName?: string | null;
+    deliverAt?: Date | null;
+    deliveredAt?: Date | null;
+    reactions: Array<{ emoji: string; userId: string }>;
+    editedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+  },
+  userId: string,
+  replyCount: number,
+  savedSet?: Set<string>,
+) {
+  return {
+    id: message.id,
+    channelId: message.channelId,
+    workspaceId: message.workspaceId,
+    authorId: message.authorId,
+    authorName: message.author.displayName,
+    parentId: message.parentId,
+    body: message.body,
+    replyCount,
+    pinnedAt: message.pinnedAt?.toISOString() ?? null,
+    pinnedById: message.pinnedById ?? null,
+    forwardedFromId: message.forwardedFromId ?? null,
+    forwardedAuthorName: message.forwardedAuthorName ?? null,
+    forwardedChannelName: message.forwardedChannelName ?? null,
+    deliverAt: message.deliverAt?.toISOString() ?? null,
+    deliveredAt: message.deliveredAt?.toISOString() ?? null,
+    saved: savedSet ? savedSet.has(message.id) : false,
+    reactions: aggregateReactions(message.reactions, userId),
+    editedAt: message.editedAt?.toISOString() ?? null,
+    createdAt: message.createdAt.toISOString(),
+    updatedAt: message.updatedAt.toISOString(),
+  };
+}
 
 export async function GET(request: Request, context: RouteContext) {
   return apiHandler(request, async () => {
     const { slug, channelSlug } = await context.params;
     const { user, workspace } = await requireWorkspace(slug);
+    maybeTriggerSchedulerTick(workspace.id);
     const channel = await getAccessibleChannel(workspace.id, channelSlug, user.id);
 
     const url = new URL(request.url);
     const parentId = url.searchParams.get("parentId");
+    const scheduledOnly = url.searchParams.get("scheduled") === "1";
+
+    if (scheduledOnly) {
+      const scheduled = await prisma.message.findMany({
+        where: {
+          channelId: channel.id,
+          workspaceId: workspace.id,
+          authorId: user.id,
+          deletedAt: null,
+          deliverAt: { not: null },
+          deliveredAt: null,
+        },
+        orderBy: { deliverAt: "asc" },
+        include: {
+          author: { select: { id: true, displayName: true } },
+          reactions: { select: { emoji: true, userId: true } },
+        },
+      });
+      return Response.json({
+        messages: scheduled.map((msg) => serializeMessage(msg, user.id, 0)),
+      });
+    }
+
+    const savedRows = await prisma.savedItem.findMany({
+      where: { workspaceId: workspace.id, userId: user.id, messageId: { not: null } },
+      select: { messageId: true },
+    });
+    const savedSet = new Set(
+      savedRows.map((row) => row.messageId).filter((id): id is string => Boolean(id)),
+    );
+
+    const visibleFilter = {
+      OR: [{ deliverAt: null }, { deliveredAt: { not: null } }],
+    };
 
     if (parentId) {
       const root = await prisma.message.findFirst({
@@ -40,6 +127,7 @@ export async function GET(request: Request, context: RouteContext) {
           channelId: channel.id,
           workspaceId: workspace.id,
           deletedAt: null,
+          ...visibleFilter,
         },
         orderBy: { createdAt: "asc" },
         include: {
@@ -48,38 +136,8 @@ export async function GET(request: Request, context: RouteContext) {
         },
       });
       return Response.json({
-        root: {
-          id: root.id,
-          channelId: root.channelId,
-          workspaceId: root.workspaceId,
-          authorId: root.authorId,
-          authorName: root.author.displayName,
-          parentId: root.parentId,
-          body: root.body,
-          replyCount: replies.length,
-          pinnedAt: root.pinnedAt?.toISOString() ?? null,
-          pinnedById: root.pinnedById ?? null,
-          reactions: aggregateReactions(root.reactions, user.id),
-          editedAt: root.editedAt?.toISOString() ?? null,
-          createdAt: root.createdAt.toISOString(),
-          updatedAt: root.updatedAt.toISOString(),
-        },
-        replies: replies.map((reply) => ({
-          id: reply.id,
-          channelId: reply.channelId,
-          workspaceId: reply.workspaceId,
-          authorId: reply.authorId,
-          authorName: reply.author.displayName,
-          parentId: reply.parentId,
-          body: reply.body,
-          replyCount: 0,
-          pinnedAt: reply.pinnedAt?.toISOString() ?? null,
-          pinnedById: reply.pinnedById ?? null,
-          reactions: aggregateReactions(reply.reactions, user.id),
-          editedAt: reply.editedAt?.toISOString() ?? null,
-          createdAt: reply.createdAt.toISOString(),
-          updatedAt: reply.updatedAt.toISOString(),
-        })),
+        root: serializeMessage(root, user.id, replies.length, savedSet),
+        replies: replies.map((reply) => serializeMessage(reply, user.id, 0, savedSet)),
       });
     }
 
@@ -89,32 +147,20 @@ export async function GET(request: Request, context: RouteContext) {
         workspaceId: workspace.id,
         parentId: null,
         deletedAt: null,
+        ...visibleFilter,
       },
       orderBy: { createdAt: "asc" },
       include: {
         author: { select: { id: true, displayName: true } },
         reactions: { select: { emoji: true, userId: true } },
-        _count: { select: { replies: { where: { deletedAt: null } } } },
+        _count: { select: { replies: { where: { deletedAt: null, ...visibleFilter } } } },
       },
     });
 
     return Response.json({
-      messages: messages.map((message) => ({
-        id: message.id,
-        channelId: message.channelId,
-        workspaceId: message.workspaceId,
-        authorId: message.authorId,
-        authorName: message.author.displayName,
-        parentId: message.parentId,
-        body: message.body,
-        replyCount: message._count.replies,
-        pinnedAt: message.pinnedAt?.toISOString() ?? null,
-        pinnedById: message.pinnedById ?? null,
-        reactions: aggregateReactions(message.reactions, user.id),
-        editedAt: message.editedAt?.toISOString() ?? null,
-        createdAt: message.createdAt.toISOString(),
-        updatedAt: message.updatedAt.toISOString(),
-      })),
+      messages: messages.map((message) =>
+        serializeMessage(message, user.id, message._count.replies, savedSet),
+      ),
     });
   });
 }
@@ -122,15 +168,33 @@ export async function GET(request: Request, context: RouteContext) {
 export async function POST(request: Request, context: RouteContext) {
   return apiHandler(request, async (requestId) => {
     const { slug, channelSlug } = await context.params;
-    const { user, workspace } = await requireRole(slug, [
-      WorkspaceRole.ADMIN,
-      WorkspaceRole.MEMBER,
-    ]);
+    const { user, membership, workspace } = await requireWorkspace(slug);
     if (!(await checkWorkspaceLimitAsync(workspace.id, "message_create", 120))) {
       throw new HttpError(429, "Message rate limit exceeded");
     }
 
     const channel = await getAccessibleChannel(workspace.id, channelSlug, user.id);
+
+    if (channel.archivedAt) {
+      throw new HttpError(403, "This channel is archived and read-only.");
+    }
+
+    const channelMembership = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId: user.id } },
+      select: { isModerator: true },
+    });
+    const isAdmin = membership.role === WorkspaceRole.ADMIN;
+    const isModerator = Boolean(channelMembership?.isModerator) || channel.createdById === user.id;
+
+    if (membership.role === WorkspaceRole.VIEWER) {
+      if (channel.readOnlyForViewers || workspace.defaultReadOnlyForViewers || channel.isAnnouncement) {
+        throw new HttpError(403, "Viewers have read-only access in this channel.");
+      }
+      throw new HttpError(403, "Viewers cannot post messages.");
+    }
+    if (channel.isAnnouncement && !isAdmin && !isModerator) {
+      throw new HttpError(403, "Only Admins or channel moderators can post in announcement channels.");
+    }
 
     const body: unknown = await request.json();
     const input = messageCreateSchema.parse(body);
@@ -150,6 +214,9 @@ export async function POST(request: Request, context: RouteContext) {
       if (!parent) throw new HttpError(404, "Parent message not found");
     }
 
+    const deliverAtDate = input.deliverAt ? new Date(input.deliverAt) : null;
+    const isScheduled = Boolean(deliverAtDate && deliverAtDate.getTime() > Date.now() + 5_000);
+
     const result = await prisma.$transaction(async (tx) => {
       const created = await tx.message.create({
         data: {
@@ -158,6 +225,8 @@ export async function POST(request: Request, context: RouteContext) {
           authorId: user.id,
           parentId,
           body: input.body,
+          deliverAt: isScheduled ? deliverAtDate : null,
+          deliveredAt: isScheduled ? null : new Date(),
         },
         include: {
           author: { select: { id: true, displayName: true } },
@@ -169,42 +238,51 @@ export async function POST(request: Request, context: RouteContext) {
           actorType: "USER",
           actorId: user.id,
           requestId,
-          action: "MESSAGE_CREATED",
+          action: isScheduled ? "MESSAGE_SCHEDULED" : "MESSAGE_CREATED",
           afterJson: {
             messageId: created.id,
             channelId: channel.id,
             channelSlug: channel.slug,
             parentId,
+            ...(isScheduled && deliverAtDate ? { deliverAt: deliverAtDate.toISOString() } : {}),
           },
         },
       });
       return { message: created, audit };
     });
 
-    const serialized = {
-      id: result.message.id,
-      channelId: result.message.channelId,
-      workspaceId: result.message.workspaceId,
-      authorId: result.message.authorId,
-      authorName: result.message.author.displayName,
-      parentId: result.message.parentId,
-      body: result.message.body,
-      replyCount: 0,
-      pinnedAt: null,
-      pinnedById: null,
-      reactions: [],
-      createdAt: result.message.createdAt.toISOString(),
-      updatedAt: result.message.updatedAt.toISOString(),
-    };
+    const serialized = serializeMessage(
+      { ...result.message, reactions: [] },
+      user.id,
+      0,
+    );
 
-    await publishWorkspaceEvent(workspace.id, {
-      id: result.audit.id,
-      action: result.audit.action,
-      createdAt: result.audit.createdAt.toISOString(),
-      channelId: channel.id,
-      message: serialized,
-    });
+    if (!isScheduled) {
+      await syncMessageMentions({
+        workspaceId: workspace.id,
+        channelId: channel.id,
+        messageId: result.message.id,
+        authorId: user.id,
+        body: input.body,
+      });
 
-    return Response.json({ message: serialized }, { status: 201 });
+      await publishWorkspaceEvent(workspace.id, {
+        id: result.audit.id,
+        action: result.audit.action,
+        createdAt: result.audit.createdAt.toISOString(),
+        channelId: channel.id,
+        message: serialized,
+      });
+
+      void dispatchWorkspaceWebhooks(workspace.id, "MESSAGE_CREATED", {
+        messageId: serialized.id,
+        channelSlug: channel.slug,
+        authorName: serialized.authorName,
+        parentId: serialized.parentId,
+        bodyPreview: serialized.body.slice(0, 240),
+      });
+    }
+
+    return Response.json({ message: serialized, scheduled: isScheduled }, { status: 201 });
   });
 }

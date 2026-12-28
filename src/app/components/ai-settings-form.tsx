@@ -3,6 +3,8 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/app/components/toast-provider";
+import { formatDate, formatNumber } from "@/lib/format-date";
 
 type ProviderValue = "GEMINI" | "OPENAI" | "ANTHROPIC" | "OLLAMA" | "POLLINATIONS";
 
@@ -80,6 +82,7 @@ export function AiSettingsForm({
   recentUsage: UsageRow[];
 }) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const [config, setConfig] = useState<MaskedConfig>(initialConfig);
   const [provider, setProvider] = useState<ProviderValue>(initialConfig.provider);
   const [model, setModel] = useState(
@@ -149,16 +152,26 @@ export function AiSettingsForm({
         error?: string;
       };
       if (!response.ok) {
-        setErrorMessage(data.error ?? "Connection test failed.");
+        const msg = data.error ?? "Connection test failed.";
+        setErrorMessage(msg);
+        pushToast(msg, "error");
         return;
       }
+      const ok = Boolean(data.ok);
       setTestResult({
-        ok: Boolean(data.ok),
+        ok,
         latencyMs: data.latencyMs ?? 0,
         error: data.error,
       });
+      pushToast(
+        ok
+          ? `Connection succeeded (${data.latencyMs ?? 0} ms).`
+          : `Connection failed: ${data.error ?? "Unknown error"}`,
+        ok ? "success" : "error",
+      );
     } catch {
       setErrorMessage("Could not reach the connection test endpoint.");
+      pushToast("Could not reach the connection test endpoint.", "error");
     } finally {
       setTesting(false);
     }
@@ -186,15 +199,19 @@ export function AiSettingsForm({
         error?: string;
       };
       if (!response.ok || !data.config) {
-        setErrorMessage(data.error ?? "Could not save AI settings.");
+        const msg = data.error ?? "Could not save AI settings.";
+        setErrorMessage(msg);
+        pushToast(msg, "error");
         return;
       }
       setConfig(data.config);
       setApiKey("");
       setStatusMessage("Saved and encrypted at rest with AES-256-GCM.");
+      pushToast("AI settings saved and encrypted.", "success");
       router.refresh();
     } catch {
       setErrorMessage("Network error while saving AI settings.");
+      pushToast("Network error while saving AI settings.", "error");
     } finally {
       setSaving(false);
     }
@@ -214,7 +231,9 @@ export function AiSettingsForm({
         error?: string;
       };
       if (!response.ok || !data.config) {
-        setErrorMessage(data.error ?? "Could not delete AI configuration.");
+        const msg = data.error ?? "Could not delete AI configuration.";
+        setErrorMessage(msg);
+        pushToast(msg, "error");
         return;
       }
       setConfig(data.config);
@@ -222,16 +241,67 @@ export function AiSettingsForm({
       setStatusMessage(
         "Workspace AI key deleted. Meridian now uses deterministic fallback mode.",
       );
+      pushToast("Provider key deleted. Fallback mode active.", "info");
       router.refresh();
     } catch {
       setErrorMessage("Network error while deleting AI configuration.");
+      pushToast("Network error while deleting AI configuration.", "error");
     } finally {
       setDeleting(false);
     }
   }
 
+  const bannerTone =
+    config.configured && config.isActive
+      ? "active"
+      : config.configured && !config.isActive
+        ? "paused"
+        : "";
+  const bannerLabel = config.configured
+    ? `${PROVIDER_META[config.provider].label} · ${config.model}`
+    : pollinationsActive
+      ? "Demo gateway active (Pollinations.ai)"
+      : "Deterministic fallback mode";
+  const bannerDetail = config.configured
+    ? config.isActive
+      ? config.maskedKey
+        ? `Encrypted key ${config.maskedKey}`
+        : "No key required"
+      : "Provider paused — proposals use fallback mode"
+    : "No BYOK key stored for this workspace";
+
   return (
-    <div className="overview-grid">
+    <div className="stack" style={{ gap: 16 }}>
+      <div
+        className={`provider-status-banner${bannerTone ? ` ${bannerTone}` : ""}`}
+        role="status"
+        aria-label="Current AI provider status"
+      >
+        <div style={{ display: "grid", gap: 2 }}>
+          <strong style={{ fontSize: 14, color: "var(--ink)" }}>{bannerLabel}</strong>
+          <span className="tabular" style={{ fontSize: 12.5, color: "var(--muted)" }}>
+            {bannerDetail}
+          </span>
+        </div>
+        <span
+          className={`pill ${
+            bannerTone === "active"
+              ? "pill-done"
+              : bannerTone === "paused"
+                ? "pill-risk"
+                : ""
+          }`}
+        >
+          <span className="pill-dot" aria-hidden="true" />
+          {bannerTone === "active"
+            ? "Active"
+            : bannerTone === "paused"
+              ? "Paused"
+              : "Fallback"}
+        </span>
+      </div>
+
+      <div className="overview-grid">
       <form className="panel glass-card-strong stack" style={{ padding: 22 }} onSubmit={handleSave}>
         {demoMode && (
           <div className="callout" role="status">
@@ -240,28 +310,13 @@ export function AiSettingsForm({
               : "Demo mode does not save or test API keys. Self-host with Docker to connect a provider."}
           </div>
         )}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <h2 className="section-title">Provider</h2>
-            <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
-              {provider === "POLLINATIONS"
-                ? "Public keyless endpoint for demos and non-sensitive data only. Automatically falls back if unavailable."
-                : "Keys are encrypted at rest with AES-256-GCM and never shown again after saving."}
-            </p>
-          </div>
-          <span className={`pill ${config.configured && config.isActive ? "pill-done" : ""}`}>
-            {config.configured
-              ? config.provider === "OLLAMA"
-                ? config.isActive
-                  ? "Ollama active"
-                  : "Ollama paused"
-                : config.provider === "POLLINATIONS"
-                  ? config.isActive
-                    ? "Pollinations active"
-                    : "Pollinations paused"
-                  : config.maskedKey ?? "Configured ••••"
-              : "Fallback mode"}
-          </span>
+        <div>
+          <h2 className="section-title">Provider</h2>
+          <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
+            {provider === "POLLINATIONS"
+              ? "Public keyless endpoint for demos and non-sensitive data only. Automatically falls back if unavailable."
+              : "Keys are encrypted at rest with AES-256-GCM and never shown again after saving."}
+          </p>
         </div>
 
         <div className="form-row">
@@ -380,12 +435,12 @@ export function AiSettingsForm({
         <section className="panel glass-card-strong">
           <div className="panel-head">
             <h2>Usage summary</h2>
-            <span className="tabular">{totalRequests} CALLS</span>
+            <span className="tabular">{totalRequests} call{totalRequests === 1 ? "" : "s"}</span>
           </div>
           <div style={{ padding: 20 }}>
             <div className="metric-label">Tokens (exact + estimated)</div>
             <div className="metric-value tabular" style={{ marginTop: 8, fontSize: 34 }}>
-              {totalTokensEstimate.toLocaleString()}
+              {formatNumber(totalTokensEstimate)}
             </div>
             <p style={{ margin: "8px 0 0", color: "var(--muted)", fontSize: 12 }}>
               Uses exact provider token counts when returned and estimates otherwise. Never stores raw prompts, message bodies, or API keys.
@@ -396,7 +451,7 @@ export function AiSettingsForm({
         <section className="panel glass-card-strong">
           <div className="panel-head">
             <h2>Recent AI activity</h2>
-            <span>LAST {recentUsage.length}</span>
+            <span className="tabular">Last {recentUsage.length}</span>
           </div>
           {recentUsage.length === 0 ? (
             <div className="empty-state" style={{ padding: 28 }}>
@@ -414,7 +469,7 @@ export function AiSettingsForm({
                     {row.tokensEstimate} tok{row.isEstimated ? " (est.)" : ""}
                   </span>
                   <span className="tabular" style={{ fontSize: 11, color: "var(--muted)" }}>
-                    {new Date(row.createdAt).toLocaleDateString()}
+                    {formatDate(row.createdAt)}
                   </span>
                 </article>
               ))}
@@ -422,6 +477,7 @@ export function AiSettingsForm({
           )}
         </section>
       </div>
+    </div>
     </div>
   );
 }

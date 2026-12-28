@@ -1,6 +1,7 @@
 import { Worker } from "bullmq";
 import IORedis from "ioredis";
 import { processJob, type MeridianJob } from "@/lib/queue";
+import { flushDueScheduledAndReminders } from "@/lib/scheduler";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) {
@@ -21,6 +22,10 @@ const worker = new Worker<MeridianJob>(
   { connection },
 );
 
+const schedulerTimer = setInterval(() => {
+  void flushDueScheduledAndReminders();
+}, 15_000);
+
 worker.on("failed", (job, error) => {
   console.error("Meridian worker job failed", {
     requestId: job?.data.requestId,
@@ -30,6 +35,7 @@ worker.on("failed", (job, error) => {
 });
 
 async function shutdown() {
+  clearInterval(schedulerTimer);
   await worker.close();
   await connection.quit();
 }

@@ -29,6 +29,14 @@ type SandboxStore = {
   messages: Row[];
   messageReactions: Row[];
   channelReadStates: Row[];
+  savedItems: Row[];
+  messageMentions: Row[];
+  reminders: Row[];
+  customEmojis: Row[];
+  authTokens: Row[];
+  outgoingWebhooks: Row[];
+  botTokens: Row[];
+  userSessions: Row[];
 };
 
 const globalForDemo = globalThis as typeof globalThis & {
@@ -164,14 +172,14 @@ function createInitialStore(): SandboxStore {
   }
 
   return {
-    workspaces: [{ id: wsId, slug: "meridian", name: "Meridian", createdAt: daysAgo(14) }],
+    workspaces: [{ id: wsId, slug: "meridian", name: "Meridian", retentionDays: null, defaultReadOnlyForViewers: false, createdAt: daysAgo(14) }],
     users: [
-      { id: alexId, email: "alex@meridian.team", displayName: "Alex Morgan", passwordHash, createdAt: daysAgo(14) },
-      { id: samId, email: "sam@meridian.team", displayName: "Sam Rivera", passwordHash, createdAt: daysAgo(13) },
-      { id: mayaId, email: "maya@meridian.team", displayName: "Maya Patel", passwordHash, createdAt: daysAgo(12) },
-      { id: devonId, email: "devon@meridian.team", displayName: "Devon Brooks", passwordHash, createdAt: daysAgo(11) },
-      { id: priyaId, email: "priya@meridian.team", displayName: "Priya Nair", passwordHash, createdAt: daysAgo(10) },
-      { id: julesId, email: "jules@meridian.team", displayName: "Jules Chen", passwordHash, createdAt: daysAgo(9) },
+      { id: alexId, email: "alex@meridian.team", displayName: "Alex Morgan", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(14) },
+      { id: samId, email: "sam@meridian.team", displayName: "Sam Rivera", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(13) },
+      { id: mayaId, email: "maya@meridian.team", displayName: "Maya Patel", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(12) },
+      { id: devonId, email: "devon@meridian.team", displayName: "Devon Brooks", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(11) },
+      { id: priyaId, email: "priya@meridian.team", displayName: "Priya Nair", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(10) },
+      { id: julesId, email: "jules@meridian.team", displayName: "Jules Chen", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(9) },
     ],
     memberships: [
       { id: "mem-alex", workspaceId: wsId, userId: alexId, role: "ADMIN" },
@@ -546,8 +554,14 @@ function createInitialStore(): SandboxStore {
         name: "general",
         slug: "general",
         description: "Company updates, milestones, and launch coordination.",
+        topic: "Autumn launch v2.4 • Review Thursdays at 14:00 UTC",
+        canvas: "## Autumn Launch Canvas\n\n> Keep all release checklist updates and partner sign-offs linked here.\n\n| Milestone | Owner | Target |\n| --- | --- | --- |\n| Narrative lock | Alex Morgan | Done |\n| Partner review | Priya Nair | In progress |\n| Webhook backoff fix | Maya Patel | Blocked |",
         isPrivate: false,
         isDirect: false,
+        isAnnouncement: false,
+        readOnlyForViewers: true,
+        retentionDays: null,
+        archivedAt: null,
         createdById: alexId,
         createdAt: daysAgo(14),
       },
@@ -851,6 +865,65 @@ function createInitialStore(): SandboxStore {
       { id: "react-9", workspaceId: wsId, messageId: "msg-design-1", userId: samId, emoji: "✅", createdAt: daysAgo(1) },
     ],
     channelReadStates: [],
+    savedItems: [
+      {
+        id: "save-seed-1",
+        workspaceId: wsId,
+        userId: alexId,
+        messageId: "msg-eng-1",
+        documentId: null,
+        note: "Track before Friday billing dry run",
+        createdAt: minsAgo(35),
+      },
+      {
+        id: "save-seed-2",
+        workspaceId: wsId,
+        userId: alexId,
+        messageId: null,
+        documentId: docBriefId,
+        note: "Key launch milestones",
+        createdAt: daysAgo(2),
+      },
+    ],
+    messageMentions: [
+      {
+        id: "mention-seed-1",
+        workspaceId: wsId,
+        channelId: dmSamId,
+        messageId: "msg-dm-sam-1",
+        userId: alexId,
+        readAt: null,
+        createdAt: minsAgo(19),
+      },
+      {
+        id: "mention-seed-2",
+        workspaceId: wsId,
+        channelId: productId,
+        messageId: "msg-product-1",
+        userId: julesId,
+        readAt: null,
+        createdAt: daysAgo(2),
+      },
+    ],
+    reminders: [
+      {
+        id: "rem-seed-1",
+        workspaceId: wsId,
+        userId: alexId,
+        channelId: engId,
+        messageId: "msg-eng-1",
+        text: "Check webhook retry backoff fix with Maya",
+        dueAt: daysAhead(1),
+        notifiedAt: null,
+        completedAt: null,
+        createdAt: minsAgo(30),
+      },
+    ],
+    customEmojis: [],
+    authTokens: [],
+    outgoingWebhooks: [],
+    botTokens: [],
+    userSessions: [],
   };
 }
 
@@ -940,6 +1013,24 @@ function relationValue(table: string, row: Row, key: string, store: SandboxStore
   if (table === "messageReactions" && key === "message") {
     return store.messages.find((m) => m.id === row.messageId) ?? null;
   }
+  if (table === "savedItems" && key === "message") {
+    return row.messageId ? (store.messages.find((m) => m.id === row.messageId) ?? null) : null;
+  }
+  if (table === "savedItems" && key === "document") {
+    return row.documentId ? (store.workspaceDocuments.find((d) => d.id === row.documentId) ?? null) : null;
+  }
+  if (table === "messageMentions" && key === "message") {
+    return store.messages.find((m) => m.id === row.messageId) ?? null;
+  }
+  if (table === "messageMentions" && key === "user") {
+    return store.users.find((u) => u.id === row.userId) ?? null;
+  }
+  if (table === "userSessions" && key === "user") {
+    return store.users.find((u) => u.id === row.userId) ?? null;
+  }
+  if (table === "reminders" && key === "user") {
+    return store.users.find((u) => u.id === row.userId) ?? null;
+  }
   return undefined;
 }
 
@@ -989,6 +1080,26 @@ function matchWhere(table: string, row: Row, where: Row | undefined, store: Sand
     if (key === "messageId_userId_emoji" && typeof cond === "object" && cond !== null) {
       const c = cond as Row;
       if (row.messageId !== c.messageId || row.userId !== c.userId || row.emoji !== c.emoji) return false;
+      continue;
+    }
+    if (key === "userId_messageId" && typeof cond === "object" && cond !== null) {
+      const c = cond as Row;
+      if (row.userId !== c.userId || row.messageId !== c.messageId) return false;
+      continue;
+    }
+    if (key === "userId_documentId" && typeof cond === "object" && cond !== null) {
+      const c = cond as Row;
+      if (row.userId !== c.userId || row.documentId !== c.documentId) return false;
+      continue;
+    }
+    if (key === "messageId_userId" && typeof cond === "object" && cond !== null) {
+      const c = cond as Row;
+      if (row.messageId !== c.messageId || row.userId !== c.userId) return false;
+      continue;
+    }
+    if (key === "workspaceId_shortcode" && typeof cond === "object" && cond !== null) {
+      const c = cond as Row;
+      if (row.workspaceId !== c.workspaceId || row.shortcode !== c.shortcode) return false;
       continue;
     }
     if (table === "channels" && key === "members" && typeof cond === "object" && cond !== null) {
@@ -1096,6 +1207,13 @@ function projectRow(
       const rows = store.channelMembers.filter((cm) => cm.channelId === row.id);
       return rows.map((r) => projectRow("channelMembers", r, spec === true ? undefined : (spec as { select?: Row; include?: Row }), store));
     }
+    if (table === "channels" && key === "readStates") {
+      const s = spec === true ? {} : (spec as { select?: Row; include?: Row; where?: Row });
+      const rows = store.channelReadStates.filter(
+        (rs) => rs.channelId === row.id && matchWhere("channelReadStates", rs, s.where, store),
+      );
+      return rows.map((r) => projectRow("channelReadStates", r, s, store));
+    }
     if (table === "messages" && key === "reactions") {
       const s = spec === true ? {} : (spec as { select?: Row; include?: Row; where?: Row });
       const rows = store.messageReactions.filter(
@@ -1129,7 +1247,9 @@ function projectRow(
               ? "workspaceDocuments"
               : key === "channel"
                 ? "channels"
-                : "";
+                : key === "message"
+                  ? "messages"
+                  : "";
       return projectRow(relTable, rel as Row, spec === true ? undefined : (spec as { select?: Row; include?: Row }), store);
     }
     return row[key];
@@ -1261,20 +1381,45 @@ function makeDelegate(table: keyof SandboxStore) {
       const row: Row = {
         id: typeof data.id === "string" ? data.id : randomUUID(),
         description: table === "tasks" || table === "channels" ? "" : undefined,
+        topic: table === "channels" ? "" : undefined,
+        canvas: table === "channels" ? "" : undefined,
+        isAnnouncement: table === "channels" ? false : undefined,
+        readOnlyForViewers: table === "channels" ? true : undefined,
+        retentionDays: table === "channels" || table === "workspaces" ? null : undefined,
+        archivedAt: table === "channels" ? null : undefined,
+        isModerator: table === "channelMembers" ? false : undefined,
         status: table === "tasks" ? "TODO" : table === "agentProposals" ? "PENDING" : undefined,
         riskState: table === "tasks" ? "NORMAL" : undefined,
         version: table === "tasks" ? 1 : undefined,
+        totpEnabled: table === "users" ? false : undefined,
+        sessionVersion: table === "users" ? 1 : undefined,
         isPrivate: table === "channels" ? false : undefined,
         isDirect: table === "channels" ? false : undefined,
         parentId: table === "messages" ? null : undefined,
+        forwardedFromId: table === "messages" ? null : undefined,
+        forwardedAuthorName: table === "messages" ? null : undefined,
+        forwardedChannelName: table === "messages" ? null : undefined,
+        deliverAt: table === "messages" ? null : undefined,
+        deliveredAt: table === "messages" ? null : undefined,
         pinnedAt: table === "messages" ? null : undefined,
         pinnedById: table === "messages" ? null : undefined,
         editedAt: table === "messages" ? null : undefined,
         deletedAt: table === "messages" ? null : undefined,
+        readAt: table === "messageMentions" ? null : undefined,
+        notifiedAt: table === "reminders" ? null : undefined,
+        completedAt: table === "reminders" ? null : undefined,
+        usedAt: table === "authTokens" ? null : undefined,
+        revokedAt: table === "userSessions" || table === "botTokens" ? null : undefined,
+        isActive: table === "outgoingWebhooks" ? true : undefined,
+        lastStatus: table === "outgoingWebhooks" ? null : undefined,
+        lastTriggeredAt: table === "outgoingWebhooks" ? null : undefined,
+        lastUsedAt: table === "botTokens" ? null : undefined,
         beforeJson: table === "auditEvents" ? null : undefined,
         afterJson: table === "auditEvents" ? null : undefined,
         actorId: table === "auditEvents" ? null : undefined,
         proposalId: table === "auditEvents" ? null : undefined,
+        userAgent: table === "auditEvents" || table === "userSessions" ? null : undefined,
+        ipHash: table === "auditEvents" || table === "userSessions" ? null : undefined,
         source: table === "workspaceDocuments" ? null : undefined,
         fileName: table === "workspaceDocuments" ? null : undefined,
         mimeType: table === "workspaceDocuments" ? null : undefined,
@@ -1285,6 +1430,7 @@ function makeDelegate(table: keyof SandboxStore) {
         projectId: table === "tasks" ? null : undefined,
         decidedAt: table === "agentProposals" ? null : undefined,
         createdAt: now,
+        lastSeenAt: table === "userSessions" ? now : undefined,
         updatedAt: table === "tasks" || table === "messages" || table === "workspaceAiConfigs" ? now : undefined,
         ...data,
       };
@@ -1368,6 +1514,14 @@ export function createSandboxPrisma(): PrismaClient {
     message: makeDelegate("messages"),
     messageReaction: makeDelegate("messageReactions"),
     channelReadState: makeDelegate("channelReadStates"),
+    savedItem: makeDelegate("savedItems"),
+    messageMention: makeDelegate("messageMentions"),
+    reminder: makeDelegate("reminders"),
+    customEmoji: makeDelegate("customEmojis"),
+    authToken: makeDelegate("authTokens"),
+    outgoingWebhook: makeDelegate("outgoingWebhooks"),
+    botToken: makeDelegate("botTokens"),
+    userSession: makeDelegate("userSessions"),
     async $transaction<T>(fn: (tx: PrismaClient) => Promise<T>): Promise<T> {
       return fn(client as unknown as PrismaClient);
     },

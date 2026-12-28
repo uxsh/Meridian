@@ -5,12 +5,14 @@ import { usePathname } from "next/navigation";
 
 const SAFE_STATIC_SEGMENTS = new Set([
   "overview",
+  "activity",
   "board",
   "inbox",
   "docs",
   "audit",
   "settings/ai",
   "settings/members",
+  "settings/security",
 ]);
 
 export function DemoBanner() {

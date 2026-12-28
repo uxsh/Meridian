@@ -4,14 +4,15 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { RichMessage } from "@/app/components/rich-message";
+import { RichMessage, type CustomEmojiMap } from "@/app/components/rich-message";
 import {
-  QUICK_REACTIONS,
+  EXTENDED_EMOJIS,
   type SerializedChannel,
   type SerializedChannelMember,
   type SerializedMessage,
   type SerializedReaction,
 } from "@/lib/channels";
+import { formatDate, formatDateTime, formatTime } from "@/lib/format-date";
 
 type MessageItem = SerializedMessage & { optimistic?: boolean };
 
@@ -34,27 +35,45 @@ const FIVE_MINUTES_MS = 5 * 60 * 1_000;
 
 function formatDateLabel(date: Date): string {
   const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const target = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   const diffDays = Math.round((today - target) / (24 * 60 * 60 * 1_000));
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
-  return new Intl.DateTimeFormat("en", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
+  return formatDate(date);
 }
 
 function formatShortTime(iso: string): string {
-  return new Intl.DateTimeFormat("en", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(iso));
+  return formatTime(iso);
 }
 
 function draftStorageKey(slug: string, channelSlug: string): string {
   return `meridian:draft:${slug}:${channelSlug}`;
+}
+
+function parseRemindCommand(raw: string): { dueAt: Date; text: string } | null {
+  const match = /^\/remind\s+(\S+)\s+(.+)$/i.exec(raw.trim());
+  if (!match) return null;
+  const spec = match[1].toLowerCase();
+  const text = match[2].trim();
+  if (!text) return null;
+  const now = Date.now();
+  if (spec === "tomorrow") {
+    return { dueAt: new Date(now + 24 * 60 * 60_000), text };
+  }
+  const rel = /^(\d+)([smhd])$/.exec(spec);
+  if (!rel) return null;
+  const amount = Number(rel[1]);
+  const unit = rel[2];
+  const ms =
+    unit === "s"
+      ? amount * 1_000
+      : unit === "m"
+        ? amount * 60_000
+        : unit === "h"
+          ? amount * 3_600_000
+          : amount * 86_400_000;
+  return { dueAt: new Date(now + ms), text };
 }
 
 export function ChannelsWorkspace({
@@ -95,6 +114,8 @@ export function ChannelsWorkspace({
     }
   });
   const [sendError, setSendError] = useState("");
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [streamStatus, setStreamStatus] = useState<"connecting" | "live" | "offline">("connecting");
 
   const [channelsOpen, setChannelsOpen] = useState(true);
@@ -122,7 +143,52 @@ export function ChannelsWorkspace({
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
 
   const [showPinsModal, setShowPinsModal] = useState(false);
+  const [pinsDrawerTab, setPinsDrawerTab] = useState<"pins" | "canvas" | "settings">("pins");
+  const [channelTopic, setChannelTopic] = useState(activeChannel?.topic ?? "");
+  const [channelCanvas, setChannelCanvas] = useState(activeChannel?.canvas ?? "");
+  const [channelIsAnnouncement, setChannelIsAnnouncement] = useState(Boolean(activeChannel?.isAnnouncement));
+  const [channelReadOnlyViewers, setChannelReadOnlyViewers] = useState(
+    activeChannel?.readOnlyForViewers !== false,
+  );
+  const [channelRetentionDays, setChannelRetentionDays] = useState(
+    activeChannel?.retentionDays ? String(activeChannel.retentionDays) : "",
+  );
+  const [channelArchived, setChannelArchived] = useState(Boolean(activeChannel?.archivedAt));
+  const [drawerNotice, setDrawerNotice] = useState("");
   const [reactionPickerId, setReactionPickerId] = useState<string | null>(null);
+  const [mobileChannelsOpen, setMobileChannelsOpen] = useState(false);
+
+  const [customEmojis, setCustomEmojis] = useState<
+    Array<{ id: string; shortcode: string; dataUrl: string }>
+  >([]);
+  const [emojiShortcode, setEmojiShortcode] = useState("");
+  const [emojiFile, setEmojiFile] = useState<File | null>(null);
+
+  const [typingUsers, setTypingUsers] = useState<Map<string, { name: string; until: number }>>(
+    () => new Map(),
+  );
+  const lastTypingPingRef = useRef(0);
+
+  const [dueReminders, setDueReminders] = useState<Array<{ id: string; text: string }>>([]);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [noticeToast, setNoticeToast] = useState("");
+
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | "unsupported">(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+    return window.Notification.permission;
+  });
+
+  const [forwardMsg, setForwardMsg] = useState<MessageItem | null>(null);
+  const [forwardTargetSlug, setForwardTargetSlug] = useState("");
+  const [forwardNote, setForwardNote] = useState("");
+
+  const [taskMsg, setTaskMsg] = useState<MessageItem | null>(null);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDesc, setTaskDesc] = useState("");
+
+  const [showSchedulePicker, setShowSchedulePicker] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState("");
+  const [scheduledMessages, setScheduledMessages] = useState<MessageItem[]>([]);
 
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
@@ -188,6 +254,92 @@ export function ChannelsWorkspace({
     return () => clearInterval(timer);
   }, [slug]);
 
+  // Load custom emojis and scheduled messages once per channel.
+  useEffect(() => {
+    void fetch(`/api/w/${slug}/emojis`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { emojis?: Array<{ id: string; shortcode: string; dataUrl: string }> } | null) => {
+        if (data?.emojis) setCustomEmojis(data.emojis);
+      })
+      .catch(() => {});
+    if (!activeChannel) return;
+    void fetch(`/api/w/${slug}/channels/${activeChannel.slug}/messages?scheduled=1`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { messages?: MessageItem[] } | null) => {
+        if (data?.messages) setScheduledMessages(data.messages);
+      })
+      .catch(() => {});
+  }, [slug, activeChannel]);
+
+  // Deep-link ?msg=<id> scroll and highlight.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const msgId = new URLSearchParams(window.location.search).get("msg");
+    if (!msgId) return;
+    const start = setTimeout(() => {
+      setHighlightedMsgId(msgId);
+      const el = document.getElementById(`msg-${msgId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 0);
+    const clear = setTimeout(() => setHighlightedMsgId(null), 4000);
+    return () => {
+      clearTimeout(start);
+      clearTimeout(clear);
+    };
+  }, [activeChannel?.slug, messages.length]);
+
+  // Keyboard shortcut: Escape closes drawers/modals.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowPinsModal(false);
+        setForwardMsg(null);
+        setTaskMsg(null);
+        setReactionPickerId(null);
+        setActiveThreadRoot(null);
+        setMobileChannelsOpen(false);
+        setShowSchedulePicker(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Update document.title unread tab badge.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const totalUnread = channels.reduce(
+      (sum, ch) => sum + (ch.id === activeChannel?.id ? 0 : (ch.unreadCount ?? 0)),
+      0,
+    );
+    document.title = totalUnread > 0 ? `(${totalUnread}) Meridian` : "Meridian";
+    return () => {
+      document.title = "Meridian";
+    };
+  }, [channels, activeChannel?.id]);
+
+  // Prune stale typing indicators.
+  useEffect(() => {
+    if (typingUsers.size === 0) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setTypingUsers((prev) => {
+        const next = new Map(prev);
+        let changed = false;
+        for (const [uid, info] of next.entries()) {
+          if (info.until <= now) {
+            next.delete(uid);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [typingUsers.size]);
+
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length]);
@@ -214,6 +366,16 @@ export function ChannelsWorkspace({
                     : ch,
                 ),
               );
+              if (
+                typeof window !== "undefined" &&
+                "Notification" in window &&
+                window.Notification.permission === "granted" &&
+                document.hidden
+              ) {
+                new window.Notification(`New message from ${incoming.authorName}`, {
+                  body: incoming.body.slice(0, 120),
+                });
+              }
             }
             return;
           }
@@ -364,6 +526,62 @@ export function ChannelsWorkspace({
           );
         } catch {
           // Ignore malformed event payloads safely.
+        }
+      });
+
+      source.addEventListener("typing", (event) => {
+        try {
+          const payload = JSON.parse(event.data) as {
+            channelId: string;
+            userId: string;
+            displayName: string;
+          };
+          if (payload.channelId !== channelId || payload.userId === currentUserId) return;
+          setTypingUsers((prev) => {
+            const next = new Map(prev);
+            next.set(payload.userId, { name: payload.displayName, until: Date.now() + 4500 });
+            return next;
+          });
+        } catch {
+          // Ignore malformed event.
+        }
+      });
+
+      source.addEventListener("reminder", (event) => {
+        try {
+          const rem = JSON.parse(event.data) as { id: string; text: string };
+          setDueReminders((prev) =>
+            prev.some((r) => r.id === rem.id) ? prev : [...prev, rem],
+          );
+          if (
+            typeof window !== "undefined" &&
+            "Notification" in window &&
+            window.Notification.permission === "granted"
+          ) {
+            new window.Notification("Meridian Reminder", { body: rem.text });
+          }
+        } catch {
+          // Ignore malformed event.
+        }
+      });
+
+      source.addEventListener("channel_updated", (event) => {
+        try {
+          const upd = JSON.parse(event.data) as {
+            channelId: string;
+            topic?: string;
+            archivedAt?: string | null;
+            isAnnouncement?: boolean;
+            readOnlyForViewers?: boolean;
+          };
+          if (upd.channelId === channelId) {
+            if (upd.topic !== undefined) setChannelTopic(upd.topic);
+            if (upd.archivedAt !== undefined) setChannelArchived(Boolean(upd.archivedAt));
+            if (upd.isAnnouncement !== undefined) setChannelIsAnnouncement(upd.isAnnouncement);
+            if (upd.readOnlyForViewers !== undefined) setChannelReadOnlyViewers(upd.readOnlyForViewers);
+          }
+        } catch {
+          // Ignore malformed event.
         }
       });
     } catch {
@@ -585,11 +803,166 @@ export function ChannelsWorkspace({
     }
   }
 
+  function flashToast(msg: string) {
+    setNoticeToast(msg);
+    setTimeout(() => setNoticeToast((prev) => (prev === msg ? "" : prev)), 3000);
+  }
+
+  function pingTyping() {
+    if (!activeChannel) return;
+    const now = Date.now();
+    if (now - lastTypingPingRef.current < 3000) return;
+    lastTypingPingRef.current = now;
+    void fetch(`/api/w/${slug}/channels/${activeChannel.slug}/typing`, {
+      method: "POST",
+    }).catch(() => {});
+  }
+
+  async function handleToggleSaveMessage(message: MessageItem) {
+    const res = await fetch(`/api/w/${slug}/saved`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageId: message.id }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { saved: boolean };
+    setMessages((prev) =>
+      prev.map((m) => (m.id === message.id ? { ...m, saved: data.saved } : m)),
+    );
+    flashToast(data.saved ? "Saved to bookmarks." : "Removed from bookmarks.");
+  }
+
+  function handleCopyPermalink(message: MessageItem) {
+    if (!activeChannel || typeof window === "undefined") return;
+    const url = `${window.location.origin}/w/${slug}/channels/${activeChannel.slug}?msg=${encodeURIComponent(message.id)}`;
+    void navigator.clipboard?.writeText(url);
+    flashToast("Message link copied.");
+  }
+
+  async function handleForwardSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeChannel || !forwardMsg || !forwardTargetSlug) return;
+    const res = await fetch(
+      `/api/w/${slug}/channels/${activeChannel.slug}/messages/${forwardMsg.id}/forward`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ targetChannelSlug: forwardTargetSlug, note: forwardNote.trim() || undefined }),
+      },
+    );
+    if (!res.ok) {
+      const d = (await res.json()) as { error?: string };
+      setSendError(d.error ?? "Could not forward message.");
+      return;
+    }
+    setForwardMsg(null);
+    setForwardNote("");
+    flashToast(`Forwarded to #${forwardTargetSlug}.`);
+  }
+
+  async function handleCreateTaskFromMsg(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskTitle.trim()) return;
+    const res = await fetch(`/api/w/${slug}/tasks`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: taskTitle.trim(), description: taskDesc.trim() }),
+    });
+    if (!res.ok) {
+      const d = (await res.json()) as { error?: string };
+      setSendError(d.error ?? "Could not create task.");
+      return;
+    }
+    setTaskMsg(null);
+    setTaskTitle("");
+    setTaskDesc("");
+    flashToast("Task created on the board.");
+  }
+
+  async function handleSaveChannelMeta(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeChannel) return;
+    setDrawerNotice("");
+    const res = await fetch(`/api/w/${slug}/channels/${activeChannel.slug}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        topic: channelTopic.trim(),
+        canvas: channelCanvas,
+        ...(canManageChannelMembers
+          ? {
+              isAnnouncement: channelIsAnnouncement,
+              readOnlyForViewers: channelReadOnlyViewers,
+              retentionDays: channelRetentionDays.trim() ? Number(channelRetentionDays) : null,
+              archived: channelArchived,
+            }
+          : {}),
+      }),
+    });
+    if (!res.ok) {
+      const d = (await res.json()) as { error?: string };
+      setDrawerNotice(d.error ?? "Could not save channel settings.");
+      return;
+    }
+    setDrawerNotice("Saved.");
+    router.refresh();
+  }
+
+  async function handleUploadCustomEmoji(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!emojiFile || !emojiShortcode.trim()) return;
+    const fd = new FormData();
+    fd.append("shortcode", emojiShortcode.trim().toLowerCase());
+    fd.append("file", emojiFile);
+    const res = await fetch(`/api/w/${slug}/emojis`, { method: "POST", body: fd });
+    const d = (await res.json()) as { emoji?: { id: string; shortcode: string; dataUrl: string }; error?: string };
+    if (!res.ok || !d.emoji) {
+      setSendError(d.error ?? "Could not upload emoji.");
+      return;
+    }
+    setCustomEmojis((prev) => [...prev, d.emoji!]);
+    setEmojiShortcode("");
+    setEmojiFile(null);
+    flashToast(`Added :${d.emoji.shortcode}:`);
+  }
+
+  async function enableDesktopNotifications() {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const perm = await window.Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm === "granted") flashToast("Desktop notifications enabled.");
+  }
+
   async function handleSendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeChannel || !canPost) return;
     const text = composerBody.trim();
     if (!text) return;
+
+    // /remind <time> <text> slash command
+    const remind = parseRemindCommand(text);
+    if (remind) {
+      setComposerBody("");
+      const res = await fetch(`/api/w/${slug}/reminders`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text: remind.text,
+          dueAt: remind.dueAt.toISOString(),
+          channelId: activeChannel.id,
+        }),
+      });
+      if (res.ok) {
+        flashToast(`Reminder set for ${remind.dueAt.toLocaleTimeString()}.`);
+      } else {
+        setSendError("Could not save reminder.");
+      }
+      return;
+    }
+
+    const deliverAtIso =
+      showSchedulePicker && scheduleAt ? new Date(scheduleAt).toISOString() : undefined;
+    const isScheduled = Boolean(deliverAtIso && new Date(deliverAtIso).getTime() > Date.now() + 5_000);
 
     const tempId = `temp-${crypto.randomUUID()}`;
     const nowIso = new Date().toISOString();
@@ -610,7 +983,9 @@ export function ChannelsWorkspace({
 
     setComposerBody("");
     setSendError("");
-    setMessages((current) => [...current, optimistic]);
+    if (!isScheduled) {
+      setMessages((current) => [...current, optimistic]);
+    }
 
     try {
       const response = await fetch(
@@ -618,17 +993,28 @@ export function ChannelsWorkspace({
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ body: text }),
+          body: JSON.stringify({
+            body: text,
+            ...(isScheduled ? { deliverAt: deliverAtIso } : {}),
+          }),
         },
       );
       const data = (await response.json()) as {
         message?: SerializedMessage;
+        scheduled?: boolean;
         error?: string;
       };
       if (!response.ok || !data.message) {
-        setMessages((current) => current.filter((item) => item.id !== tempId));
+        if (!isScheduled) setMessages((current) => current.filter((item) => item.id !== tempId));
         setComposerBody(text);
         setSendError(data.error ?? "Could not send message.");
+        return;
+      }
+      if (data.scheduled) {
+        setScheduledMessages((prev) => [...prev, data.message!]);
+        setShowSchedulePicker(false);
+        setScheduleAt("");
+        flashToast(`Scheduled for ${new Date(deliverAtIso!).toLocaleString()}.`);
         return;
       }
       const saved = data.message;
@@ -639,7 +1025,7 @@ export function ChannelsWorkspace({
         return current.map((item) => (item.id === tempId ? saved : item));
       });
     } catch {
-      setMessages((current) => current.filter((item) => item.id !== tempId));
+      if (!isScheduled) setMessages((current) => current.filter((item) => item.id !== tempId));
       setComposerBody(text);
       setSendError("Network error while sending message.");
     }
@@ -913,10 +1299,16 @@ export function ChannelsWorkspace({
       : `#${activeChannel.name}`
     : "";
 
+  const customEmojiMap: CustomEmojiMap = Object.fromEntries(
+    customEmojis.map((e) => [e.shortcode, e.dataUrl]),
+  );
+  const effectiveCanPost = canPost && !channelArchived;
+  const activeTypingNames = [...typingUsers.values()].map((t) => t.name);
+
   return (
-    <div className={`channels-layout${hasThread ? " has-thread" : ""}`}>
+    <div className={`channels-layout${hasThread ? " has-thread" : ""}${mobileChannelsOpen ? " mobile-channels-open" : ""}`}>
       {/* Left Pane: Channel & DM Rail */}
-      <aside className="channels-sidebar glass-rail" aria-label="Channels and direct messages">
+      <aside className={`channels-sidebar glass-rail${mobileChannelsOpen ? " open" : ""}`} aria-label="Channels and direct messages">
         <div className="rail-section">
           <div className="channels-sidebar-head">
             <button
@@ -1069,16 +1461,16 @@ export function ChannelsWorkspace({
           {jumpsOpen && (
             <div className="channels-list">
               <Link className="channel-link" href={`/w/${slug}/inbox`}>
-                <span className="channel-link-name">↳ Agent inbox</span>
+                <span className="channel-link-name">↳ Inbox</span>
               </Link>
               <Link className="channel-link" href={`/w/${slug}/board`}>
-                <span className="channel-link-name">▦ Task board</span>
+                <span className="channel-link-name">▦ Board</span>
               </Link>
               <Link className="channel-link" href={`/w/${slug}/docs`}>
-                <span className="channel-link-name">▤ Documents</span>
+                <span className="channel-link-name">▤ Docs</span>
               </Link>
               <Link className="channel-link" href={`/w/${slug}/audit`}>
-                <span className="channel-link-name">◷ Audit log</span>
+                <span className="channel-link-name">◷ Activity</span>
               </Link>
             </div>
           )}
@@ -1097,7 +1489,7 @@ export function ChannelsWorkspace({
           <div className="empty-state" style={{ margin: "auto" }}>
             <h2 className="section-title" style={{ marginBottom: 8 }}>Start a team channel</h2>
             <p style={{ maxWidth: 420, margin: "0 auto 18px" }}>
-              Keep project discussions searchable forever and convert any thread into a reviewable proposal in the Agent inbox.
+              Keep project discussions searchable and convert any thread into a reviewable draft in Inbox.
             </p>
             {canPost && (
               <button
@@ -1105,38 +1497,64 @@ export function ChannelsWorkspace({
                 type="button"
                 onClick={() => setShowCreateModal(true)}
               >
-                Create Channel
+                Create channel
               </button>
             )}
           </div>
         ) : (
           <>
             <header className="channel-header glass-header">
-              <div style={{ minWidth: 0 }}>
-                <h1 style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  {activeChannel.isPrivate && !activeChannel.isDirect && (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Private channel">
-                      <rect x="3" y="11" width="18" height="11" rx="2" />
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                    </svg>
-                  )}
-                  <span>{activeChannelTitle}</span>
-                </h1>
-                <p>
-                  {activeChannel.isDirect
-                    ? "Private direct message."
-                    : activeChannel.description || (activeChannel.isPrivate ? "Private team channel." : "Shared team channel.")}
-                </p>
+              <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  className="small-button mobile-channels-toggle"
+                  onClick={() => setMobileChannelsOpen((prev) => !prev)}
+                  aria-label="Toggle channel list"
+                >
+                  Channels
+                </button>
+                <div style={{ minWidth: 0 }}>
+                  <h1 style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    {activeChannel.isPrivate && !activeChannel.isDirect && (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Private channel">
+                        <rect x="3" y="11" width="18" height="11" rx="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    )}
+                    <span>{activeChannelTitle}</span>
+                    {channelArchived && <span className="pill">Archived</span>}
+                    {channelIsAnnouncement && <span className="pill pill-sapphire">Announcements</span>}
+                  </h1>
+                  <p style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {channelTopic ||
+                      (activeChannel.isDirect
+                        ? "Private direct message."
+                        : activeChannel.description || (activeChannel.isPrivate ? "Private team channel." : "Shared team channel."))}
+                  </p>
+                </div>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              <div className="channel-header-actions">
                 <button
                   type="button"
                   className="small-button"
-                  onClick={() => setShowPinsModal(true)}
-                  title="View pinned messages"
+                  onClick={() => {
+                    setPinsDrawerTab("pins");
+                    setShowPinsModal(true);
+                  }}
+                  title="Open pins, canvas, and channel settings"
                 >
-                  Pinned ({pinnedMessages.length})
+                  Pins &amp; Canvas ({pinnedMessages.length})
                 </button>
+                {notifPerm === "default" && (
+                  <button
+                    type="button"
+                    className="small-button"
+                    onClick={() => void enableDesktopNotifications()}
+                    title="Enable browser desktop notifications"
+                  >
+                    Alerts
+                  </button>
+                )}
                 {activeChannel.isPrivate && !activeChannel.isDirect && (
                   <button
                     type="button"
@@ -1157,6 +1575,41 @@ export function ChannelsWorkspace({
               </div>
             </header>
 
+            {dueReminders.length > 0 && (
+              <div className="reminder-banner" role="status">
+                <span>
+                  <strong>Reminder:</strong> {dueReminders[0].text}
+                </span>
+                <button
+                  type="button"
+                  className="small-button"
+                  onClick={() => {
+                    const remId = dueReminders[0].id;
+                    void fetch(`/api/w/${slug}/reminders`, {
+                      method: "PATCH",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ id: remId, action: "complete" }),
+                    });
+                    setDueReminders((prev) => prev.filter((r) => r.id !== remId));
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {noticeToast && (
+              <div className="reminder-banner toast" role="status">
+                <span>{noticeToast}</span>
+              </div>
+            )}
+
+            {channelArchived && (
+              <div className="callout" role="status" style={{ margin: "0 2px" }}>
+                This channel is archived and read-only. Admins or moderators can unarchive it in Pins &amp; Canvas → Settings.
+              </div>
+            )}
+
             <div className="message-feed" aria-label="Channel messages">
               {messages.length === 0 ? (
                 <div className="empty-state">
@@ -1169,7 +1622,7 @@ export function ChannelsWorkspace({
                   const prevDate = prev ? new Date(prev.createdAt) : null;
                   const showDateDivider =
                     !prevDate ||
-                    currentDate.toDateString() !== prevDate.toDateString();
+                    currentDate.toISOString().slice(0, 10) !== prevDate.toISOString().slice(0, 10);
                   const isGrouped =
                     !showDateDivider &&
                     prev !== null &&
@@ -1184,14 +1637,15 @@ export function ChannelsWorkspace({
                     <div key={message.id}>
                       {showDateDivider && (
                         <div className="date-divider">
-                          <span>{formatDateLabel(currentDate)}</span>
+                          <span suppressHydrationWarning>{formatDateLabel(currentDate)}</span>
                         </div>
                       )}
                       <article
-                        className={`message-row${isGrouped ? " grouped" : ""}${message.optimistic ? " pending" : ""}${activeThreadRoot?.id === message.id ? " thread-active" : ""}`}
+                        id={`msg-${message.id}`}
+                        className={`message-row${isGrouped ? " grouped" : ""}${message.optimistic ? " pending" : ""}${activeThreadRoot?.id === message.id ? " thread-active" : ""}${highlightedMsgId === message.id ? " msg-highlighted" : ""}`}
                       >
                         {isGrouped ? (
-                          <time className="grouped-time" title={currentDate.toLocaleString()}>
+                          <time className="grouped-time" title={formatDateTime(currentDate)}>
                             {formatShortTime(message.createdAt)}
                           </time>
                         ) : (
@@ -1204,7 +1658,7 @@ export function ChannelsWorkspace({
                           {!isGrouped && (
                             <div className="message-meta">
                               <strong>{message.authorName}</strong>
-                              <time title={currentDate.toLocaleString()}>
+                              <time title={formatDateTime(currentDate)}>
                                 {message.optimistic
                                   ? "Sending…"
                                   : formatShortTime(message.createdAt)}
@@ -1250,7 +1704,13 @@ export function ChannelsWorkspace({
                                   Pinned
                                 </div>
                               )}
-                              <RichMessage body={message.body} />
+                              {message.forwardedAuthorName && (
+                                <div className="forwarded-meta">
+                                  Forwarded from <strong>{message.forwardedAuthorName}</strong>
+                                  {message.forwardedChannelName ? ` in ${message.forwardedChannelName}` : ""}
+                                </div>
+                              )}
+                              <RichMessage body={message.body} customEmojis={customEmojiMap} />
                               {message.editedAt && (
                                 <span className="edited-tag"> (edited)</span>
                               )}
@@ -1287,29 +1747,53 @@ export function ChannelsWorkspace({
 
                           {reactionPickerId === message.id && (
                             <div
-                              style={{
-                                display: "inline-flex",
-                                gap: 4,
-                                marginTop: 6,
-                                padding: "4px 6px",
-                                borderRadius: 9999,
-                                border: "1px solid var(--glass-border)",
-                                background: "var(--glass-surface-strong)",
-                              }}
+                              className="emoji-picker-popover"
                               role="toolbar"
                               aria-label="Pick reaction"
                             >
-                              {QUICK_REACTIONS.map((emoji) => (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  className="small-button"
-                                  style={{ padding: "2px 6px", fontSize: 14, border: 0, background: "transparent" }}
-                                  onClick={() => void handleToggleReaction(message, emoji)}
-                                >
-                                  {emoji}
-                                </button>
-                              ))}
+                              <div className="emoji-grid">
+                                {EXTENDED_EMOJIS.map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    className="emoji-btn"
+                                    onClick={() => void handleToggleReaction(message, emoji)}
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                                {customEmojis.map((ce) => (
+                                  <button
+                                    key={ce.id}
+                                    type="button"
+                                    className="emoji-btn"
+                                    title={`:${ce.shortcode}:`}
+                                    onClick={() => void handleToggleReaction(message, `:${ce.shortcode}:`)}
+                                  >
+                                    <img src={ce.dataUrl} alt={`:${ce.shortcode}:`} className="custom-emoji-img" />
+                                  </button>
+                                ))}
+                              </div>
+                              {canPost && (
+                                <form className="emoji-upload-row" onSubmit={handleUploadCustomEmoji}>
+                                  <input
+                                    value={emojiShortcode}
+                                    onChange={(e) => setEmojiShortcode(e.currentTarget.value)}
+                                    placeholder="shortcode"
+                                    maxLength={30}
+                                    aria-label="Emoji shortcode"
+                                  />
+                                  <input
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp"
+                                    onChange={(e) => setEmojiFile(e.currentTarget.files?.[0] ?? null)}
+                                    aria-label="Emoji image"
+                                  />
+                                  <button type="submit" className="small-button" disabled={!emojiFile || !emojiShortcode.trim()}>
+                                    Add
+                                  </button>
+                                </form>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1350,14 +1834,53 @@ export function ChannelsWorkspace({
                             >
                               Summarize
                             </button>
-                            {canPost && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDraftProposal(message)}
-                                title="Draft proposal from thread"
-                              >
-                                Draft
-                              </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleSaveMessage(message)}
+                              title={message.saved ? "Remove bookmark" : "Save message"}
+                            >
+                              {message.saved ? "Saved" : "Save"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPermalink(message)}
+                              title="Copy message permalink"
+                            >
+                              Link
+                            </button>
+                            {effectiveCanPost && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setForwardMsg(message);
+                                    setForwardTargetSlug(
+                                      channels.find((c) => c.id !== activeChannel.id)?.slug ?? activeChannel.slug,
+                                    );
+                                  }}
+                                  title="Forward message to another channel"
+                                >
+                                  Forward
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTaskMsg(message);
+                                    setTaskTitle(message.body.slice(0, 90));
+                                    setTaskDesc(`From #${activeChannel.name} (${message.authorName}):\n${message.body}`);
+                                  }}
+                                  title="Create task from message"
+                                >
+                                  Task
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDraftProposal(message)}
+                                  title="Draft proposal from thread"
+                                >
+                                  Draft
+                                </button>
+                              </>
                             )}
                             {canModify && (
                               <>
@@ -1391,23 +1914,149 @@ export function ChannelsWorkspace({
               <div ref={feedEndRef} />
             </div>
 
-            {canPost ? (
+            {activeTypingNames.length > 0 && (
+              <div className="typing-indicator" aria-live="polite">
+                {activeTypingNames.join(", ")} {activeTypingNames.length === 1 ? "is" : "are"} typing…
+              </div>
+            )}
+
+            {effectiveCanPost ? (() => {
+              const mentionMatches =
+                mentionQuery === null
+                  ? []
+                  : workspaceMembers
+                      .filter((m) =>
+                        m.displayName.toLowerCase().includes(mentionQuery.toLowerCase()),
+                      )
+                      .slice(0, 6);
+
+              function applyMention(displayName: string) {
+                setComposerBody((prev) =>
+                  prev.replace(/(^|\s)@[^\s@]*$/, `$1@${displayName} `),
+                );
+                setMentionQuery(null);
+                setMentionIndex(0);
+              }
+
+              return (
+              <div className="composer-wrap">
+                {mentionMatches.length > 0 && (
+                  <div className="mention-popover" role="listbox" aria-label="Mention suggestions">
+                    {mentionMatches.map((member, idx) => (
+                      <button
+                        key={member.userId}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === mentionIndex}
+                        className={`mention-option${idx === mentionIndex ? " active" : ""}`}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          applyMention(member.displayName);
+                        }}
+                      >
+                        <span className="assignee-initials" aria-hidden="true">
+                          {member.displayName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <span>@{member.displayName}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               <form className="composer glass-pill" onSubmit={handleSendMessage}>
+                {showSchedulePicker && (
+                  <div className="schedule-row">
+                    <label style={{ fontSize: 12, color: "var(--muted)" }}>
+                      Send later:
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={scheduleAt}
+                      onChange={(e) => setScheduleAt(e.currentTarget.value)}
+                    />
+                    <button
+                      type="button"
+                      className="small-button"
+                      onClick={() => {
+                        setShowSchedulePicker(false);
+                        setScheduleAt("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+                {scheduledMessages.length > 0 && (
+                  <div style={{ fontSize: 11.5, color: "var(--accent-bright)", padding: "0 2px" }}>
+                    {scheduledMessages.length} scheduled {scheduledMessages.length === 1 ? "message" : "messages"} queued
+                  </div>
+                )}
                 <div className="composer-row">
                   <textarea
                     value={composerBody}
-                    onChange={(event) => setComposerBody(event.currentTarget.value)}
-                    placeholder={`Message ${activeChannelTitle}… (supports **bold**, \`code\`, @name)`}
+                    onChange={(event) => {
+                      const val = event.currentTarget.value;
+                      setComposerBody(val);
+                      const match = /(?:^|\s)@([^\s@]*)$/.exec(val);
+                      if (match && workspaceMembers.length > 0) {
+                        setMentionQuery(match[1]);
+                        setMentionIndex(0);
+                      } else {
+                        setMentionQuery(null);
+                      }
+                      if (val.trim()) pingTyping();
+                    }}
+                    placeholder={`Message ${activeChannelTitle}… (@mention, /remind 15m Note, > quote)`}
                     aria-label={`Message ${activeChannelTitle}`}
                     rows={1}
                     maxLength={8000}
                     onKeyDown={(event) => {
+                      if (mentionMatches.length > 0) {
+                        if (event.key === "ArrowDown") {
+                          event.preventDefault();
+                          setMentionIndex((prev) => (prev + 1) % mentionMatches.length);
+                          return;
+                        }
+                        if (event.key === "ArrowUp") {
+                          event.preventDefault();
+                          setMentionIndex((prev) => (prev - 1 + mentionMatches.length) % mentionMatches.length);
+                          return;
+                        }
+                        if (event.key === "Tab" || event.key === "Enter") {
+                          event.preventDefault();
+                          const chosen = mentionMatches[Math.min(mentionIndex, mentionMatches.length - 1)];
+                          if (chosen) applyMention(chosen.displayName);
+                          return;
+                        }
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          setMentionQuery(null);
+                          return;
+                        }
+                      }
                       if (event.key === "Enter" && !event.shiftKey) {
                         event.preventDefault();
                         event.currentTarget.form?.requestSubmit();
+                      } else if (event.key === "ArrowUp" && !composerBody.trim()) {
+                        const lastMine = [...messages]
+                          .reverse()
+                          .find((m) => !m.optimistic && m.authorId === currentUserId);
+                        if (lastMine) {
+                          event.preventDefault();
+                          setEditingMessageId(lastMine.id);
+                          setEditingBody(lastMine.body);
+                        }
                       }
                     }}
                   />
+                  <button
+                    type="button"
+                    className="small-button"
+                    onClick={() => setShowSchedulePicker((prev) => !prev)}
+                    title="Schedule message"
+                    style={{ minHeight: 34 }}
+                  >
+                    Later
+                  </button>
                   <button
                     className="button button-primary"
                     type="submit"
@@ -1415,12 +2064,12 @@ export function ChannelsWorkspace({
                     aria-label="Send message"
                     style={{ minHeight: 34, padding: "0 14px" }}
                   >
-                    ↑
+                    {showSchedulePicker && scheduleAt ? "Schedule" : "↑"}
                   </button>
                 </div>
                 {(sendError || composerBody.length > 0) && (
                   <div className="composer-footer">
-                    <span>Enter to send · Shift+Enter newline · **bold** · `code` · @mention</span>
+                    <span>Enter send · @ mention · ↑ edit last · /remind 10m text · **bold** · &gt; quote</span>
                     {sendError && (
                       <span className="form-error" role="alert">
                         {sendError}
@@ -1429,10 +2078,14 @@ export function ChannelsWorkspace({
                   </div>
                 )}
               </form>
-            ) : (
+              </div>
+              );
+            })() : (
               <div className="composer glass-pill">
                 <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}>
-                  Viewers have read-only access to channel messages. You can still summarize threads.
+                  {channelArchived
+                    ? "This channel is archived and read-only."
+                    : "You have read-only access to channel messages. You can still summarize threads."}
                 </p>
               </div>
             )}
@@ -1502,7 +2155,7 @@ export function ChannelsWorkspace({
                     Drafted via <strong>{draftResult.engineUsed}</strong> ({draftResult.model}). Awaiting human approval.
                   </p>
                   <Link href={`/w/${slug}/inbox`} className="proposal-status-link">
-                    Open in Agent inbox →
+                    Open in Inbox →
                   </Link>
                 </div>
               )}
@@ -1527,7 +2180,7 @@ export function ChannelsWorkspace({
                 <div>
                   <div className="message-meta">
                     <strong>{activeThreadRoot.authorName}</strong>
-                    <time>{new Date(activeThreadRoot.createdAt).toLocaleString()}</time>
+                    <time>{formatDateTime(activeThreadRoot.createdAt)}</time>
                   </div>
                   <RichMessage body={activeThreadRoot.body} />
                   {activeThreadRoot.editedAt && (
@@ -1537,7 +2190,11 @@ export function ChannelsWorkspace({
               </article>
 
               {loadingThread ? (
-                <div className="empty-state" style={{ padding: 24 }}>Loading replies…</div>
+                <div className="stack" style={{ padding: "14px 10px", gap: 10 }} role="status" aria-label="Loading replies">
+                  <div className="skeleton-line" style={{ width: "68%" }} />
+                  <div className="skeleton-line" style={{ width: "92%" }} />
+                  <div className="skeleton-line" style={{ width: "54%" }} />
+                </div>
               ) : threadReplies.length === 0 ? (
                 <p style={{ padding: "12px 10px", color: "var(--muted)", fontSize: 13 }}>
                   No replies yet. Start the thread below.
@@ -1875,62 +2532,167 @@ export function ChannelsWorkspace({
 
       {showPinsModal && activeChannel && (
         <div
-          className="modal-backdrop"
+          className="drawer-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Pinned messages"
+          aria-label="Pins, canvas, and channel settings"
           onClick={(event) => {
             if (event.target === event.currentTarget) setShowPinsModal(false);
           }}
         >
-          <div className="modal-card glass-modal stack">
-            <div>
-              <h2>Pinned messages</h2>
-              <p>Important updates pinned in {activeChannelTitle}.</p>
-            </div>
-            {pinnedMessages.length === 0 ? (
-              <p className="empty-state" style={{ padding: "18px 0" }}>
-                No pinned messages yet. Hover any message and click Pin.
-              </p>
-            ) : (
-              <div className="stack" style={{ gap: 10, maxHeight: "55vh", overflowY: "auto" }}>
-                {pinnedMessages.map((pm) => (
-                  <article
-                    key={pm.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 14,
-                      border: "1px solid var(--glass-border-subtle)",
-                      background: "var(--glass-surface-strong)",
-                    }}
-                  >
-                    <div className="message-meta" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                      <span>
-                        <strong>{pm.authorName}</strong>{" "}
-                        <time>{new Date(pm.createdAt).toLocaleString()}</time>
-                      </span>
-                      {canPost && (
-                        <button
-                          type="button"
-                          className="small-button"
-                          style={{ padding: "2px 8px", fontSize: 11 }}
-                          onClick={() => void handleTogglePin(pm)}
-                        >
-                          Unpin
-                        </button>
-                      )}
-                    </div>
-                    <RichMessage body={pm.body} />
-                  </article>
-                ))}
+          <aside className="slide-drawer glass-drawer stack">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0 }}>{activeChannelTitle}</h2>
+                <p style={{ margin: "2px 0 0", color: "var(--muted)", fontSize: 12 }}>Pins, canvas &amp; channel rules</p>
               </div>
-            )}
-            <div className="inbox-actions" style={{ justifyContent: "flex-end" }}>
-              <button className="small-button" type="button" onClick={() => setShowPinsModal(false)}>
-                Close
+              <button className="small-button" type="button" onClick={() => setShowPinsModal(false)}>Close</button>
+            </div>
+
+            <div className="tab-strip" role="tablist">
+              <button type="button" role="tab" aria-selected={pinsDrawerTab === "pins"} className={`tab-btn${pinsDrawerTab === "pins" ? " active" : ""}`} onClick={() => setPinsDrawerTab("pins")}>
+                Pins ({pinnedMessages.length})
+              </button>
+              <button type="button" role="tab" aria-selected={pinsDrawerTab === "canvas"} className={`tab-btn${pinsDrawerTab === "canvas" ? " active" : ""}`} onClick={() => setPinsDrawerTab("canvas")}>
+                Canvas
+              </button>
+              <button type="button" role="tab" aria-selected={pinsDrawerTab === "settings"} className={`tab-btn${pinsDrawerTab === "settings" ? " active" : ""}`} onClick={() => setPinsDrawerTab("settings")}>
+                Settings
               </button>
             </div>
-          </div>
+
+            {pinsDrawerTab === "pins" ? (
+              pinnedMessages.length === 0 ? (
+                <p className="empty-state" style={{ padding: "18px 0" }}>
+                  No pinned messages yet. Hover any message and click Pin.
+                </p>
+              ) : (
+                <div className="stack" style={{ gap: 10, overflowY: "auto", flex: 1 }}>
+                  {pinnedMessages.map((pm) => (
+                    <article key={pm.id} style={{ padding: 12, borderRadius: 14, border: "1px solid var(--glass-border-subtle)", background: "var(--glass-surface-strong)" }}>
+                      <div className="message-meta" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                        <span>
+                          <strong>{pm.authorName}</strong>{" "}
+                          <time>{formatDateTime(pm.createdAt)}</time>
+                        </span>
+                        {effectiveCanPost && (
+                          <button type="button" className="small-button" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => void handleTogglePin(pm)}>
+                            Unpin
+                          </button>
+                        )}
+                      </div>
+                      <RichMessage body={pm.body} customEmojis={customEmojiMap} />
+                    </article>
+                  ))}
+                </div>
+              )
+            ) : pinsDrawerTab === "canvas" ? (
+              <form className="stack" style={{ flex: 1, overflowY: "auto" }} onSubmit={handleSaveChannelMeta}>
+                <label className="field" style={{ margin: 0 }}>
+                  TOPIC
+                  <input value={channelTopic} onChange={(e) => setChannelTopic(e.currentTarget.value)} maxLength={240} placeholder="Short channel focus…" disabled={!canPost} />
+                </label>
+                <label className="field" style={{ margin: 0 }}>
+                  CHANNEL CANVAS (MARKDOWN)
+                  <textarea value={channelCanvas} onChange={(e) => setChannelCanvas(e.currentTarget.value)} rows={8} maxLength={50000} placeholder="Keep shared links, specs, or runbooks pinned here…" disabled={!canPost} />
+                </label>
+                {channelCanvas.trim() && (
+                  <div style={{ padding: 12, borderRadius: 12, border: "1px solid var(--glass-border-subtle)", background: "var(--glass-input-bg)" }}>
+                    <RichMessage body={channelCanvas} customEmojis={customEmojiMap} />
+                  </div>
+                )}
+                {drawerNotice && <p className="success-message" style={{ margin: 0 }}>{drawerNotice}</p>}
+                {canPost && (
+                  <button type="submit" className="button button-primary">Save topic &amp; canvas</button>
+                )}
+              </form>
+            ) : (
+              <form className="stack" style={{ flex: 1, overflowY: "auto" }} onSubmit={handleSaveChannelMeta}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <a className="small-button" href={`/api/w/${slug}/export?scope=channel&channel=${encodeURIComponent(activeChannel.slug)}&format=csv`}>
+                    Export CSV
+                  </a>
+                  <a className="small-button" href={`/api/w/${slug}/export?scope=channel&channel=${encodeURIComponent(activeChannel.slug)}&format=md`}>
+                    Export Markdown
+                  </a>
+                </div>
+                {canManageChannelMembers && (
+                  <>
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <input type="checkbox" checked={channelIsAnnouncement} onChange={(e) => setChannelIsAnnouncement(e.currentTarget.checked)} />
+                      <span>Announcement channel (only Admins &amp; moderators post)</span>
+                    </label>
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <input type="checkbox" checked={channelReadOnlyViewers} onChange={(e) => setChannelReadOnlyViewers(e.currentTarget.checked)} />
+                      <span>Read-only for Viewers</span>
+                    </label>
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <input type="checkbox" checked={channelArchived} onChange={(e) => setChannelArchived(e.currentTarget.checked)} />
+                      <span>Archive channel (read-only history)</span>
+                    </label>
+                    <label className="field" style={{ margin: 0 }}>
+                      RETENTION DAYS (BLANK = WORKSPACE DEFAULT)
+                      <input type="number" min={1} max={3650} value={channelRetentionDays} onChange={(e) => setChannelRetentionDays(e.currentTarget.value)} placeholder="Unlimited" />
+                    </label>
+                    {drawerNotice && <p className="success-message" style={{ margin: 0 }}>{drawerNotice}</p>}
+                    <button type="submit" className="button button-primary">Save channel rules</button>
+                  </>
+                )}
+              </form>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {forwardMsg && activeChannel && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Forward message" onClick={(e) => { if (e.target === e.currentTarget) setForwardMsg(null); }}>
+          <form className="modal-card glass-modal stack" onSubmit={handleForwardSubmit}>
+            <div>
+              <h2>Forward message</h2>
+              <p>Share a quoted copy with attribution into another channel or DM.</p>
+            </div>
+            <label className="field" style={{ margin: 0 }}>
+              DESTINATION
+              <select value={forwardTargetSlug} onChange={(e) => setForwardTargetSlug(e.currentTarget.value)} required>
+                {channels.map((ch) => (
+                  <option key={ch.id} value={ch.slug}>
+                    {ch.isDirect ? (ch.displayName ?? ch.name) : `#${ch.name}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field" style={{ margin: 0 }}>
+              OPTIONAL NOTE
+              <textarea value={forwardNote} onChange={(e) => setForwardNote(e.currentTarget.value)} rows={2} maxLength={2000} placeholder="Add context for the destination channel…" />
+            </label>
+            <div className="inbox-actions" style={{ justifyContent: "flex-end" }}>
+              <button type="button" className="small-button" onClick={() => setForwardMsg(null)}>Cancel</button>
+              <button type="submit" className="button button-primary">Forward</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {taskMsg && activeChannel && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Create task from message" onClick={(e) => { if (e.target === e.currentTarget) setTaskMsg(null); }}>
+          <form className="modal-card glass-modal stack" onSubmit={handleCreateTaskFromMsg}>
+            <div>
+              <h2>Create task from message</h2>
+              <p>Add this message directly to the workspace task board.</p>
+            </div>
+            <label className="field" style={{ margin: 0 }}>
+              TITLE
+              <input value={taskTitle} onChange={(e) => setTaskTitle(e.currentTarget.value)} required maxLength={180} />
+            </label>
+            <label className="field" style={{ margin: 0 }}>
+              DESCRIPTION
+              <textarea value={taskDesc} onChange={(e) => setTaskDesc(e.currentTarget.value)} rows={3} maxLength={4000} />
+            </label>
+            <div className="inbox-actions" style={{ justifyContent: "flex-end" }}>
+              <button type="button" className="small-button" onClick={() => setTaskMsg(null)}>Cancel</button>
+              <button type="submit" className="button button-primary">Create task</button>
+            </div>
+          </form>
         </div>
       )}
     </div>

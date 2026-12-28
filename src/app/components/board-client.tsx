@@ -1,8 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useRef, useState } from "react";
+import type { DragEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { TaskCreateForm } from "@/app/components/task-create-form";
+import { useToast } from "@/app/components/toast-provider";
+import { formatDate } from "@/lib/format-date";
+import { useFocusTrap } from "@/app/components/use-focus-trap";
 
 export type BoardTaskStatus = "TODO" | "IN_PROGRESS" | "BLOCKED" | "DONE";
 
@@ -30,21 +34,34 @@ const COLUMNS: Array<{ status: BoardTaskStatus; label: string }> = [
   { status: "DONE", label: "Complete" },
 ];
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export function BoardClient({
   slug,
   initialTasks,
   members,
   canEdit,
+  serverNowMs,
 }: {
   slug: string;
   initialTasks: BoardTask[];
   members: BoardMember[];
   canEdit: boolean;
+  serverNowMs?: number;
 }) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const [tasks, setTasks] = useState<BoardTask[]>(initialTasks);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [boardError, setBoardError] = useState("");
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverStatus, setDragOverStatus] = useState<BoardTaskStatus | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
 
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -57,9 +74,16 @@ export function BoardClient({
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingEdit, setDeletingEdit] = useState(false);
 
+  const editModalRef = useRef<HTMLFormElement | null>(null);
+  const createModalRef = useRef<HTMLDivElement | null>(null);
+
+  useFocusTrap(editModalRef, Boolean(editingTaskId), () => setEditingTaskId(null));
+  useFocusTrap(createModalRef, showCreateModal, () => setShowCreateModal(false));
+
   const memberById = new Map(members.map((m) => [m.userId, m.displayName]));
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const editingTask = editingTaskId ? (taskById.get(editingTaskId) ?? null) : null;
+  const nowCutoff = serverNowMs ?? 0;
 
   function openTaskModal(task: BoardTask) {
     setEditingTaskId(task.id);
@@ -74,8 +98,14 @@ export function BoardClient({
 
   async function handleQuickStatus(task: BoardTask, nextStatus: BoardTaskStatus) {
     if (!canEdit || task.status === nextStatus) return;
+    const previousTasks = tasks;
     setBusyId(task.id);
     setBoardError("");
+    setTasks((current) =>
+      current.map((item) =>
+        item.id === task.id ? { ...item, status: nextStatus } : item,
+      ),
+    );
     try {
       const response = await fetch(`/api/w/${slug}/tasks/${task.id}`, {
         method: "PATCH",
@@ -87,12 +117,18 @@ export function BoardClient({
         error?: string;
       };
       if (response.status === 409) {
-        setBoardError("Task was updated by someone else. Refreshing board…");
+        setTasks(previousTasks);
+        const msg = "Task was updated by someone else. Refreshing board…";
+        setBoardError(msg);
+        pushToast(msg, "error");
         router.refresh();
         return;
       }
       if (!response.ok || !data.task) {
-        setBoardError(data.error ?? "Could not update task status.");
+        setTasks(previousTasks);
+        const msg = data.error ?? "Could not update task status.";
+        setBoardError(msg);
+        pushToast(msg, "error");
         return;
       }
       setTasks((current) =>
@@ -107,12 +143,47 @@ export function BoardClient({
             : item,
         ),
       );
+      const colLabel = COLUMNS.find((c) => c.status === nextStatus)?.label ?? nextStatus;
+      pushToast(`Moved "${task.title}" to ${colLabel}.`, "success");
       router.refresh();
     } catch {
-      setBoardError("Network error while updating task status.");
+      setTasks(previousTasks);
+      const msg = "Network error while updating task status.";
+      setBoardError(msg);
+      pushToast(msg, "error");
     } finally {
       setBusyId(null);
     }
+  }
+
+  function handleDragStart(event: DragEvent<HTMLElement>, task: BoardTask) {
+    if (!canEdit) return;
+    setDraggingId(task.id);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", task.id);
+  }
+
+  function handleDragEnd() {
+    setDraggingId(null);
+    setDragOverStatus(null);
+  }
+
+  function handleColumnDragOver(event: DragEvent<HTMLDivElement>, status: BoardTaskStatus) {
+    if (!canEdit || !draggingId) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dragOverStatus !== status) setDragOverStatus(status);
+  }
+
+  function handleColumnDrop(event: DragEvent<HTMLDivElement>, status: BoardTaskStatus) {
+    event.preventDefault();
+    const taskId = event.dataTransfer.getData("text/plain") || draggingId;
+    setDraggingId(null);
+    setDragOverStatus(null);
+    if (!canEdit || !taskId) return;
+    const task = taskById.get(taskId);
+    if (!task || task.status === status) return;
+    void handleQuickStatus(task, status);
   }
 
   async function handleSaveTask(event: FormEvent<HTMLFormElement>) {
@@ -171,6 +242,7 @@ export function BoardClient({
         ),
       );
       setEditingTaskId(null);
+      pushToast("Task updated.", "success");
       router.refresh();
     } catch {
       setModalError("Network error while saving task.");
@@ -207,6 +279,7 @@ export function BoardClient({
         ),
       );
       setNewBlockerId("");
+      pushToast("Blocker linked.", "success");
       router.refresh();
     } catch {
       setModalError("Network error while linking blocker.");
@@ -240,6 +313,7 @@ export function BoardClient({
             : item,
         ),
       );
+      pushToast("Blocker removed.", "info");
       router.refresh();
     } catch {
       setModalError("Network error while removing blocker.");
@@ -259,6 +333,7 @@ export function BoardClient({
         setModalError(data.error ?? "Could not delete task.");
         return;
       }
+      const deletedTitle = editingTask.title;
       setTasks((current) =>
         current
           .filter((item) => item.id !== editingTask.id)
@@ -268,6 +343,7 @@ export function BoardClient({
           })),
       );
       setEditingTaskId(null);
+      pushToast(`Deleted "${deletedTitle}".`, "info");
       router.refresh();
     } catch {
       setModalError("Network error while deleting task.");
@@ -284,31 +360,84 @@ export function BoardClient({
 
   return (
     <>
+      <div className="page-heading">
+        <div>
+          <p className="eyebrow">TASKS</p>
+          <h1>Board</h1>
+          <p>Drag tasks between stages, edit details, and manage blockers.</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <a className="small-button" href={`/api/w/${slug}/export?scope=board&format=csv`}>
+            Export CSV
+          </a>
+          <a className="small-button" href={`/api/w/${slug}/export?scope=board&format=md`}>
+            Export Markdown
+          </a>
+          {canEdit && (
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => setShowCreateModal(true)}
+            >
+              + New task
+            </button>
+          )}
+        </div>
+      </div>
+
       {boardError && (
         <p className="form-error" role="alert" style={{ margin: "0 0 8px" }}>
           {boardError}
         </p>
       )}
+
       <section className="board" aria-label="Task board">
         {COLUMNS.map((column) => {
           const items = tasks.filter((task) => task.status === column.status);
+          const isDropTarget = dragOverStatus === column.status;
           return (
-            <div className="board-column" key={column.status}>
+            <div
+              className={`board-column${isDropTarget ? " drag-over" : ""}`}
+              key={column.status}
+              onDragOver={(event) => handleColumnDragOver(event, column.status)}
+              onDragLeave={() => {
+                if (dragOverStatus === column.status) setDragOverStatus(null);
+              }}
+              onDrop={(event) => handleColumnDrop(event, column.status)}
+            >
               <div className="board-column-head">
                 {column.label}
-                <span className="tabular">{String(items.length).padStart(2, "0")}</span>
+                <span className="tabular">{items.length}</span>
               </div>
               {items.map((task) => {
-                const highlighted = task.riskState !== "NORMAL";
                 const ownerName = task.ownerId ? memberById.get(task.ownerId) : null;
+                const dueDate = task.dueAt ? new Date(task.dueAt) : null;
+                const isOverdue =
+                  Boolean(dueDate) &&
+                  nowCutoff > 0 &&
+                  task.status !== "DONE" &&
+                  dueDate!.getTime() < nowCutoff;
+                const pillTone =
+                  task.status === "BLOCKED"
+                    ? "pill pill-blocked"
+                    : task.riskState === "AT_RISK"
+                      ? "pill pill-risk"
+                      : task.status === "DONE"
+                        ? "pill pill-done"
+                        : null;
+
                 return (
                   <article
-                    className={`board-task glass-card-strong${highlighted ? " task-card-featured" : ""}`}
+                    className={`board-task glass-card-strong${draggingId === task.id ? " dragging" : ""}`}
                     key={task.id}
+                    draggable={canEdit && busyId !== task.id}
+                    onDragStart={(event) => handleDragStart(event, task)}
+                    onDragEnd={handleDragEnd}
                   >
                     <button
                       type="button"
                       onClick={() => openTaskModal(task)}
+                      aria-label={`Open task ${task.title}`}
                       style={{
                         display: "block",
                         width: "100%",
@@ -320,58 +449,108 @@ export function BoardClient({
                         color: "inherit",
                       }}
                     >
-                      <strong>{task.title}</strong>
-                      <small style={highlighted ? { color: "var(--risk)" } : undefined}>
-                        {task.blockerIds.length ? `${task.blockerIds.length} blocker(s) · ` : ""}
-                        {task.riskState.replace("_", " ").toLowerCase()}
-                      </small>
-                      {(ownerName || task.dueAt) && (
-                        <small className="tabular" style={{ display: "block", marginTop: 6 }}>
-                          {ownerName ? `${ownerName}` : ""}
-                          {ownerName && task.dueAt ? " · " : ""}
-                          {task.dueAt ? `Due ${new Date(task.dueAt).toLocaleDateString()}` : ""}
+                      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+                        <strong>{task.title}</strong>
+                        {pillTone && (
+                          <span className={pillTone} style={{ flexShrink: 0, fontSize: 10 }}>
+                            <span className="pill-dot" aria-hidden="true" />
+                            {task.status === "BLOCKED"
+                              ? "Blocked"
+                              : task.riskState === "AT_RISK"
+                                ? "At risk"
+                                : "Done"}
+                          </span>
+                        )}
+                      </div>
+                      {task.blockerIds.length > 0 && (
+                        <small style={{ display: "block", marginTop: 4, color: "var(--risk)" }}>
+                          {task.blockerIds.length} blocker{task.blockerIds.length === 1 ? "" : "s"} linked
                         </small>
                       )}
+                      {(ownerName || dueDate) && (
+                        <div className="board-task-meta">
+                          {ownerName ? (
+                            <span className="assignee-chip" title={ownerName}>
+                              <span className="assignee-initials" aria-hidden="true">
+                                {getInitials(ownerName)}
+                              </span>
+                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {ownerName}
+                              </span>
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          {dueDate &&
+                            (isOverdue ? (
+                              <span className="overdue-date">
+                                Overdue · {formatDate(dueDate)}
+                              </span>
+                            ) : (
+                              <span className="tabular" style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap" }}>
+                                {formatDate(dueDate)}
+                              </span>
+                            ))}
+                        </div>
+                      )}
                     </button>
-
-                    {canEdit && (
-                      <div style={{ marginTop: 10 }}>
-                        <select
-                          aria-label={`Status for ${task.title}`}
-                          value={task.status}
-                          disabled={busyId === task.id}
-                          onChange={(event) =>
-                            void handleQuickStatus(
-                              task,
-                              event.currentTarget.value as BoardTaskStatus,
-                            )
-                          }
-                          style={{
-                            width: "100%",
-                            padding: "5px 8px",
-                            borderRadius: 10,
-                            border: "1px solid var(--glass-border-subtle)",
-                            background: "var(--glass-input-bg)",
-                            color: "var(--ink)",
-                            fontSize: 12,
-                          }}
-                        >
-                          {COLUMNS.map((opt) => (
-                            <option key={opt.status} value={opt.status}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
                   </article>
                 );
               })}
-              {items.length === 0 && <p className="empty-state">Nothing here yet.</p>}
+              {items.length === 0 && (
+                <div className="empty-state" style={{ padding: "18px 10px", display: "grid", gap: 8, justifyItems: "center" }}>
+                  <span>{isDropTarget ? "Drop to move here" : "No tasks here."}</span>
+                  {canEdit && column.status === "TODO" && tasks.length === 0 && (
+                    <button
+                      type="button"
+                      className="small-button"
+                      onClick={() => setShowCreateModal(true)}
+                    >
+                      + New task
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
       </section>
+
+      {showCreateModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create new task"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShowCreateModal(false);
+          }}
+        >
+          <div ref={createModalRef} className="modal-card glass-modal stack">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+              <div>
+                <h2 style={{ margin: 0 }}>New task</h2>
+                <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
+                  Checks for similar open work before adding to Planned.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="small-button"
+                aria-label="Close new task modal"
+                onClick={() => setShowCreateModal(false)}
+              >
+                Close
+              </button>
+            </div>
+            <TaskCreateForm
+              slug={slug}
+              embedded
+              onCreated={() => setShowCreateModal(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {editingTask && (
         <div
@@ -383,7 +562,7 @@ export function BoardClient({
             if (event.target === event.currentTarget) setEditingTaskId(null);
           }}
         >
-          <form className="modal-card glass-modal stack" onSubmit={handleSaveTask}>
+          <form ref={editModalRef} className="modal-card glass-modal stack" onSubmit={handleSaveTask}>
             <div>
               <h2>{canEdit ? "Edit task" : "Task details"}</h2>
               <p>Update status, assignee, due date, and blocker dependencies.</p>
@@ -492,8 +671,8 @@ export function BoardClient({
                       flex: 1,
                       padding: "6px 10px",
                       borderRadius: 10,
-                      border: "1px solid var(--glass-border-subtle)",
-                      background: "var(--glass-input-bg)",
+                      border: "1px solid var(--glass-tier3-border)",
+                      background: "var(--glass-tier3-bg)",
                       color: "var(--ink)",
                       fontSize: 12.5,
                     }}

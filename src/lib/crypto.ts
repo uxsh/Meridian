@@ -1,11 +1,29 @@
 // Server-only AES-256-GCM encryption helper for workspace BYOK secrets.
 // Never import this module from Client Components or log decrypted outputs.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { isDemoMode } from "@/lib/demo-mode";
 import { getEncryptionKey } from "@/lib/env";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH_BYTES = 12;
 const AUTH_TAG_LENGTH_BYTES = 16;
+
+const globalForCrypto = globalThis as typeof globalThis & {
+  meridianDemoEncryptionKey?: Buffer;
+};
+
+function resolveEncryptionKey(): Buffer {
+  if (process.env.ENCRYPTION_KEY?.trim()) {
+    return getEncryptionKey();
+  }
+  if (isDemoMode() && process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+    if (!globalForCrypto.meridianDemoEncryptionKey) {
+      globalForCrypto.meridianDemoEncryptionKey = randomBytes(32);
+    }
+    return globalForCrypto.meridianDemoEncryptionKey;
+  }
+  return getEncryptionKey();
+}
 
 export type EncryptedSecretPayload = {
   encryptedApiKey: string;
@@ -17,7 +35,7 @@ export function encryptSecret(plaintext: string): EncryptedSecretPayload {
   if (!plaintext) {
     throw new Error("Cannot encrypt an empty secret");
   }
-  const key = getEncryptionKey();
+  const key = resolveEncryptionKey();
   const iv = randomBytes(IV_LENGTH_BYTES);
   const cipher = createCipheriv(ALGORITHM, key, iv, {
     authTagLength: AUTH_TAG_LENGTH_BYTES,
@@ -39,7 +57,7 @@ export function decryptSecret(payload: EncryptedSecretPayload): string {
   if (!payload.encryptedApiKey || !payload.iv || !payload.authTag) {
     throw new Error("Encrypted secret payload is incomplete");
   }
-  const key = getEncryptionKey();
+  const key = resolveEncryptionKey();
   const iv = Buffer.from(payload.iv, "base64");
   const authTag = Buffer.from(payload.authTag, "base64");
   const ciphertext = Buffer.from(payload.encryptedApiKey, "base64");

@@ -8,6 +8,7 @@ import {
 } from "@/lib/events";
 import { prisma } from "@/lib/prisma";
 import { touchPresence } from "@/lib/presence";
+import { maybeTriggerSchedulerTick } from "@/lib/scheduler";
 import { requireWorkspace } from "@/lib/tenant";
 
 type RouteContext = { params: Promise<{ slug: string }> };
@@ -41,6 +42,7 @@ export async function GET(request: Request, context: RouteContext) {
     const { slug } = await context.params;
     const { user, workspace } = await requireWorkspace(slug);
     await touchPresence(workspace.id, user.id);
+    maybeTriggerSchedulerTick(workspace.id);
 
     const lastEventId = request.headers.get("last-event-id");
     let catchUpCursor: { createdAt: Date; id: string } | null = null;
@@ -81,7 +83,9 @@ export async function GET(request: Request, context: RouteContext) {
             event.message?.channelId ??
             event.deletedMessage?.channelId ??
             event.reactionUpdate?.channelId ??
-            event.pinUpdate?.channelId;
+            event.pinUpdate?.channelId ??
+            event.typing?.channelId ??
+            event.channelUpdate?.channelId;
 
           if (targetChannelId && !accessibleChannelIds.has(targetChannelId)) {
             // Re-check membership once in case user was just added to a private channel/DM.
@@ -91,6 +95,24 @@ export async function GET(request: Request, context: RouteContext) {
             if (!accessibleChannelIds.has(targetChannelId)) {
               return;
             }
+          }
+
+          if (event.action === "TYPING" && event.typing) {
+            if (event.typing.userId !== user.id) {
+              safeEnqueue(formatSseEvent(eventId, "typing", event.typing));
+            }
+            return;
+          }
+
+          if (event.action === "REMINDER_DUE" && event.reminder) {
+            if (event.reminder.userId === user.id) {
+              safeEnqueue(formatSseEvent(eventId, "reminder", event.reminder));
+            }
+            return;
+          }
+
+          if (event.action === "CHANNEL_UPDATED" && event.channelUpdate) {
+            safeEnqueue(formatSseEvent(eventId, "channel_updated", event.channelUpdate));
           }
 
           safeEnqueue(
@@ -128,6 +150,7 @@ export async function GET(request: Request, context: RouteContext) {
         let lastPresenceTouch = Date.now();
         const heartbeatTimer = setInterval(() => {
           safeEnqueue(": keep-alive\n\n");
+          maybeTriggerSchedulerTick(workspace.id);
           if (Date.now() - lastPresenceTouch >= PRESENCE_INTERVAL_MS) {
             lastPresenceTouch = Date.now();
             void touchPresence(workspace.id, user.id);

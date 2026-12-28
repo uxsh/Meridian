@@ -20,6 +20,7 @@ import { introducesCycle } from "@/lib/graph";
 import { searchWorkspace } from "@/lib/ingestion";
 import { prisma } from "@/lib/prisma";
 import { refreshWorkspaceRisk } from "@/lib/tasks";
+import { dispatchWorkspaceWebhooks } from "@/lib/webhooks";
 
 export { proposalSchema, type ProposalPayload };
 
@@ -291,6 +292,10 @@ export async function createProposal(input: {
       action: "PROPOSAL_CREATED",
       createdAt: created.audit.createdAt.toISOString(),
     });
+    void dispatchWorkspaceWebhooks(input.workspaceId, "PROPOSAL_CREATED", {
+      proposalId: created.proposal.id,
+      type: generated.payload.type,
+    });
     return created.proposal;
   } catch (error) {
     if (
@@ -395,6 +400,10 @@ export async function approveProposal(input: {
       action: "PROPOSAL_DECIDED",
       createdAt: outcome.audit.createdAt.toISOString(),
     });
+    void dispatchWorkspaceWebhooks(input.workspaceId, "PROPOSAL_DECIDED", {
+      proposalId: outcome.proposal.id,
+      status: outcome.proposal.status,
+    });
     return { proposal: outcome.proposal, duplicate: false };
   }
   return { proposal: outcome.proposal, duplicate: outcome.duplicate };
@@ -461,6 +470,10 @@ export async function rejectProposal(input: {
       id: outcome.audit.id,
       action: "PROPOSAL_DECIDED",
       createdAt: outcome.audit.createdAt.toISOString(),
+    });
+    void dispatchWorkspaceWebhooks(input.workspaceId, "PROPOSAL_DECIDED", {
+      proposalId: outcome.proposal.id,
+      status: outcome.proposal.status,
     });
     return { proposal: outcome.proposal, duplicate: false };
   }

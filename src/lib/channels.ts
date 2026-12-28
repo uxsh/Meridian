@@ -21,9 +21,15 @@ export type SerializedMessage = {
   authorName: string;
   parentId: string | null;
   body: string;
+  forwardedFromId?: string | null;
+  forwardedAuthorName?: string | null;
+  forwardedChannelName?: string | null;
+  deliverAt?: string | null;
+  deliveredAt?: string | null;
   replyCount: number;
   pinnedAt?: string | null;
   pinnedById?: string | null;
+  saved?: boolean;
   reactions?: SerializedReaction[];
   editedAt?: string | null;
   deletedAt?: string | null;
@@ -35,6 +41,7 @@ export type SerializedChannelMember = {
   userId: string;
   displayName: string;
   email: string;
+  isModerator?: boolean;
 };
 
 export type SerializedChannel = {
@@ -42,8 +49,14 @@ export type SerializedChannel = {
   name: string;
   slug: string;
   description: string;
+  topic?: string;
+  canvas?: string;
   isPrivate: boolean;
   isDirect?: boolean;
+  isAnnouncement?: boolean;
+  readOnlyForViewers?: boolean;
+  retentionDays?: number | null;
+  archivedAt?: string | null;
   displayName?: string;
   memberIds?: string[];
   members?: SerializedChannelMember[];
@@ -53,6 +66,13 @@ export type SerializedChannel = {
 };
 
 export const QUICK_REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "🚀"] as const;
+
+export const EXTENDED_EMOJIS = [
+  "👍", "👎", "❤️", "🔥", "🎉", "🚀", "👀", "✅",
+  "✨", "💡", "🙌", "👏", "😄", "😅", "🤔", "😮",
+  "🎯", "📌", "🛠️", "⚠️", "🐛", "🔒", "📅", "⏰",
+  "💬", "📎", "📝", "🧪", "🚢", "⭐", "💯", "🙏",
+] as const;
 
 export function aggregateReactions(
   rows: Array<{ emoji: string; userId: string }>,
@@ -100,11 +120,11 @@ export function parseSearchQuery(raw: string): {
   text: string;
   inChannel?: string;
   fromUser?: string;
-  kind?: "message" | "doc";
+  kind?: "message" | "doc" | "saved";
 } {
   let inChannel: string | undefined;
   let fromUser: string | undefined;
-  let kind: "message" | "doc" | undefined;
+  let kind: "message" | "doc" | "saved" | undefined;
   const remaining: string[] = [];
 
   for (const token of raw.trim().split(/\s+/)) {
@@ -117,6 +137,8 @@ export function parseSearchQuery(raw: string): {
       kind = "message";
     } else if (lower === "kind:doc" || lower === "kind:document") {
       kind = "doc";
+    } else if (lower === "kind:saved" || lower === "is:saved") {
+      kind = "saved";
     } else if (token) {
       remaining.push(token);
     }

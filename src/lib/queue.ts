@@ -11,20 +11,42 @@ export type MeridianJob = {
 
 const localJobs: MeridianJob[] = [];
 let localWorkerRunning = false;
-const redisUrl = process.env.REDIS_URL;
 let queue: Queue<MeridianJob> | null = null;
+let queueConnection: IORedis | null = null;
+let queueRetryAfter = 0;
+
+const QUEUE_RETRY_COOLDOWN_MS = 30_000;
 
 export async function enqueue(job: MeridianJob): Promise<void> {
-  if (redisUrl && !queue) {
-    const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
-    queue = new Queue<MeridianJob>("meridian", { connection });
-  }
-  if (queue) {
-    await queue.add(job.jobType, job, {
-      removeOnComplete: 100,
-      removeOnFail: 500,
-    });
-    return;
+  const redisUrl = process.env.REDIS_URL?.trim();
+  if (redisUrl && queueRetryAfter <= Date.now()) {
+    try {
+      if (!queue || !queueConnection || queueConnection.status === "end") {
+        queueConnection = new IORedis(redisUrl, {
+          maxRetriesPerRequest: null,
+          enableOfflineQueue: false,
+          lazyConnect: true,
+          retryStrategy: () => null,
+        });
+        queueConnection.on("error", () => {
+          queueRetryAfter = Date.now() + QUEUE_RETRY_COOLDOWN_MS;
+        });
+        queue = new Queue<MeridianJob>("meridian", { connection: queueConnection });
+        queue.on("error", () => {
+          queueRetryAfter = Date.now() + QUEUE_RETRY_COOLDOWN_MS;
+        });
+      }
+      if (queueConnection.status === "wait") {
+        await queueConnection.connect();
+      }
+      await queue.add(job.jobType, job, {
+        removeOnComplete: 100,
+        removeOnFail: 500,
+      });
+      return;
+    } catch {
+      queueRetryAfter = Date.now() + QUEUE_RETRY_COOLDOWN_MS;
+    }
   }
   localJobs.push(job);
   if (!localWorkerRunning) {

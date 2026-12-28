@@ -104,3 +104,54 @@ export async function DELETE(request: Request, context: RouteContext) {
     return Response.json({ ok: true, userId: input.userId });
   });
 }
+
+export async function PATCH(request: Request, context: RouteContext) {
+  return apiHandler(request, async (requestId) => {
+    const { slug, channelSlug } = await context.params;
+    const { user, membership, workspace } = await requireWorkspace(slug);
+    const channel = await getAccessibleChannel(workspace.id, channelSlug, user.id);
+
+    if (channel.isDirect) {
+      throw new HttpError(400, "Cannot modify direct message participants");
+    }
+    if (membership.role !== WorkspaceRole.ADMIN && channel.createdById !== user.id) {
+      throw new HttpError(403, "Only an Admin or channel creator can change moderators");
+    }
+
+    const body: unknown = await request.json();
+    const input = channelMemberSchema.parse(body);
+    const isModerator = Boolean(input.isModerator);
+
+    const existing = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId: input.userId } },
+    });
+    if (!existing) {
+      await prisma.channelMember.create({
+        data: {
+          workspaceId: workspace.id,
+          channelId: channel.id,
+          userId: input.userId,
+          isModerator,
+        },
+      });
+    } else {
+      await prisma.channelMember.update({
+        where: { channelId_userId: { channelId: channel.id, userId: input.userId } },
+        data: { isModerator },
+      });
+    }
+
+    await prisma.auditEvent.create({
+      data: {
+        workspaceId: workspace.id,
+        actorType: "USER",
+        actorId: user.id,
+        requestId,
+        action: "CHANNEL_MODERATOR_UPDATED",
+        afterJson: { channelId: channel.id, userId: input.userId, isModerator },
+      },
+    });
+
+    return Response.json({ ok: true, userId: input.userId, isModerator });
+  });
+}

@@ -4,6 +4,7 @@ import { getAccessibleChannel } from "@/lib/channel-access";
 import { aggregateReactions } from "@/lib/channels";
 import { HttpError } from "@/lib/errors";
 import { publishWorkspaceEvent } from "@/lib/events";
+import { syncMessageMentions } from "@/lib/mentions";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 import { messageUpdateSchema } from "@/lib/validation";
@@ -83,6 +84,14 @@ export async function PATCH(request: Request, context: RouteContext) {
       updatedAt: result.message.updatedAt.toISOString(),
     };
 
+    await syncMessageMentions({
+      workspaceId: workspace.id,
+      channelId: channel.id,
+      messageId: result.message.id,
+      authorId: result.message.authorId,
+      body: input.body,
+    });
+
     await publishWorkspaceEvent(workspace.id, {
       id: result.audit.id,
       action: "MESSAGE_UPDATED",
@@ -113,10 +122,15 @@ export async function DELETE(request: Request, context: RouteContext) {
 
     const isAuthor = existing.authorId === user.id;
     const isAdmin = membership.role === WorkspaceRole.ADMIN;
-    if (!isAuthor && !isAdmin) {
+    const cm = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId: user.id } },
+      select: { isModerator: true },
+    });
+    const isModerator = Boolean(cm?.isModerator) || channel.createdById === user.id;
+    if (!isAuthor && !isAdmin && !isModerator) {
       throw new HttpError(
         403,
-        "Only the message author or an Admin can delete messages",
+        "Only the message author, a moderator, or an Admin can delete messages",
       );
     }
 

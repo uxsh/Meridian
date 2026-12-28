@@ -26,8 +26,8 @@ export default async function AiSettingsPage({ params }: Props) {
         <div className="content">
           <div className="page-heading">
             <div>
-              <p className="eyebrow">403 / ADMIN ACCESS REQUIRED</p>
-              <h1>AI provider settings</h1>
+              <p className="eyebrow">ADMIN ACCESS REQUIRED</p>
+              <h1>AI Settings</h1>
               <p>
                 Only workspace admins can manage encrypted API keys and provider configuration.
               </p>
@@ -93,8 +93,8 @@ export default async function AiSettingsPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">AI SETTINGS</p>
-            <h1>AI provider</h1>
+            <p className="eyebrow">INTEGRATIONS</p>
+            <h1>AI Settings</h1>
             <p>
               {pollinationsActive
                 ? "Demo mode uses Pollinations.ai (keyless public gateway) for live summaries and drafts, with automatic fallback."

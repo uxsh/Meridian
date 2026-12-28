@@ -5,6 +5,7 @@ import { apiHandler } from "@/lib/api";
 import { MAX_UPLOAD_BYTES, validateUploadedFile } from "@/lib/documents";
 import { HttpError } from "@/lib/errors";
 import { splitDocumentContent } from "@/lib/ingestion";
+import { extractPdfText } from "@/lib/pdf";
 import { prisma } from "@/lib/prisma";
 import { enqueue } from "@/lib/queue";
 import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
@@ -52,10 +53,12 @@ export async function POST(request: Request, context: RouteContext) {
     const title = (rawTitle || defaultTitle || validated.safeName).slice(0, 180);
 
     const contentHash = createHash("sha256").update(bytes).digest("hex");
-    const extractedText =
-      validated.category === "text"
-        ? bytes.toString("utf8").trim().slice(0, 100_000)
-        : "";
+    let extractedText = "";
+    if (validated.category === "text") {
+      extractedText = bytes.toString("utf8").trim().slice(0, 100_000);
+    } else if (validated.category === "pdf") {
+      extractedText = await extractPdfText(bytes);
+    }
     const chunkSource = [
       extractedText,
       notes,

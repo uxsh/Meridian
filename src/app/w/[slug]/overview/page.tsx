@@ -1,5 +1,9 @@
 import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
 import { TaskStatus } from "@prisma/client";
+import { OverviewDisclosure, OverviewTaskPreview } from "@/app/components/overview-disclosure";
+import { HttpError } from "@/lib/errors";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -11,11 +15,20 @@ function formatLabel(value: string) {
 
 export default async function OverviewPage({ params }: Props) {
   const { slug } = await params;
-  const { workspace } = await requireWorkspace(slug);
+  let context: Awaited<ReturnType<typeof requireWorkspace>>;
+  try {
+    context = await requireWorkspace(slug);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) redirect("/login");
+    if (error instanceof HttpError && error.status === 404) notFound();
+    throw error;
+  }
+  const { workspace } = context;
 
   const [
     tasks,
     pendingProposals,
+    pendingItems,
     documentCount,
     recentEvents,
     todoCount,
@@ -29,10 +42,16 @@ export default async function OverviewPage({ params }: Props) {
       where: { workspaceId: workspace.id },
       include: { blockers: { select: { blockerTaskId: true } } },
       orderBy: [{ updatedAt: "desc" }],
-      take: 5,
+      take: 6,
     }),
     prisma.agentProposal.count({
       where: { workspaceId: workspace.id, status: "PENDING" },
+    }),
+    prisma.agentProposal.findMany({
+      where: { workspaceId: workspace.id, status: "PENDING" },
+      orderBy: { createdAt: "desc" },
+      take: 2,
+      select: { id: true, payload: true },
     }),
     prisma.workspaceDocument.count({ where: { workspaceId: workspace.id } }),
     prisma.auditEvent.findMany({
@@ -66,20 +85,69 @@ export default async function OverviewPage({ params }: Props) {
   const activeCount = todoCount + inProgressCount;
   const totalTasks = todoCount + inProgressCount + blockedCount + doneCount;
   const safeTotal = totalTasks > 0 ? totalTasks : 1;
+  const completionPct = totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : 0;
 
-  const featuredIndex = Math.max(
-    0,
-    tasks.findIndex((task) => task.riskState !== "NORMAL" || task.status === TaskStatus.IN_PROGRESS),
-  );
+  const taskCards = tasks.map((task) => {
+    const riskClass =
+      task.riskState !== "NORMAL"
+        ? "risk"
+        : task.status === TaskStatus.DONE
+          ? "done"
+          : "active";
+
+    return (
+      <article key={task.id} className="task-card overview-task-card">
+        <div className="task-card-top">
+          <span className="task-card-meta-line">
+            {formatLabel(task.status)}
+          </span>
+          <span className={`status-label ${riskClass}`}>
+            {formatLabel(task.riskState)}
+          </span>
+        </div>
+
+        <div className="task-card-title-row">
+          <div style={{ minWidth: 0 }}>
+            <strong>{task.title}</strong>
+            <p>
+              {task.blockers.length
+                ? `${task.blockers.length} blocker${task.blockers.length === 1 ? "" : "s"} linked`
+                : "No active blockers"}
+            </p>
+          </div>
+        </div>
+
+        <div className="task-card-footer">
+          <span className="tabular text-[12px]" style={{ color: "var(--muted)" }}>
+            {task.dueAt
+              ? `Due ${formatDate(task.dueAt)}`
+              : `Updated ${formatDate(task.updatedAt)}`}
+          </span>
+          <Link
+            href={`/w/${slug}/board`}
+            className="small-button overview-quiet-action"
+          >
+            Open board
+          </Link>
+        </div>
+      </article>
+    );
+  });
+
+  const disclosureSummary = [
+    brief ? "Brief" : "Notes",
+    `${documentCount} doc${documentCount === 1 ? "" : "s"}`,
+    `${completionPct}% done`,
+  ];
 
   return (
     <main className="workspace-pane">
-      <div className="content">
-        <div className="page-heading">
+      <div className="content overview-content">
+        <div className="page-heading meridian-enter meridian-enter-1">
           <div>
-            <p className="eyebrow">Overview</p>
-            <h1>Workspace overview</h1>
-            <p>Open tasks, pending drafts, documents, and recent activity in one place.</p>
+            <p className="eyebrow">WORKSPACE</p>
+            <h1>Overview</h1>
+            <p>Start with what matters right now. Expand details whenever you need them.</p>
           </div>
           <Link href={`/w/${slug}/board`} className="button button-primary">
             Open board
@@ -90,108 +158,89 @@ export default async function OverviewPage({ params }: Props) {
           </Link>
         </div>
 
-        <section className="metrics" aria-label="Workspace metrics">
-          <article className="metric glass-card-strong">
+        <section className="metrics meridian-enter meridian-enter-2" aria-label="Workspace metrics">
+          <Link href={`/w/${slug}/board`} className="metric metric-link glass-card-strong">
             <div className="metric-label">Open tasks</div>
             <div className="metric-value tabular">{activeCount}</div>
-            <div className="metric-foot">Planned or in progress</div>
-          </article>
-          <article className="metric glass-card-strong">
+            <div className="metric-foot">Planned or in progress →</div>
+          </Link>
+          <Link href={`/w/${slug}/board`} className="metric metric-link glass-card-strong">
             <div className="metric-label">Needs attention</div>
             <div className="metric-value tabular">{atRiskCount}</div>
-            <div className="metric-foot">At risk or blocked</div>
-          </article>
-          <article className="metric glass-card-strong">
+            <div className="metric-foot">At risk or blocked →</div>
+          </Link>
+          <Link href={`/w/${slug}/inbox`} className="metric metric-link glass-card-strong">
             <div className="metric-label">Pending drafts</div>
             <div className="metric-value tabular">{pendingProposals}</div>
-            <div className="metric-foot">Waiting for approval</div>
-          </article>
-          <article className="metric glass-card-strong">
+            <div className="metric-foot">Waiting for approval →</div>
+          </Link>
+          <Link href={`/w/${slug}/docs`} className="metric metric-link glass-card-strong">
             <div className="metric-label">Documents</div>
             <div className="metric-value tabular">{documentCount}</div>
-            <div className="metric-foot">Searchable notes</div>
-          </article>
+            <div className="metric-foot">Searchable notes →</div>
+          </Link>
         </section>
 
-        <div className="overview-grid">
-          <section className="task-deck" aria-label="Recent tasks">
-            <div className="task-deck-head">
-              <h2>Recent tasks</h2>
-              <Link
-                href={`/w/${slug}/board`}
-                className="text-[12.5px] font-semibold"
-                style={{ color: "var(--accent-bright)" }}
-              >
-                View all →
+        {pendingProposals > 0 && (() => {
+          const firstPayload =
+            pendingItems[0]?.payload && typeof pendingItems[0].payload === "object"
+              ? (pendingItems[0].payload as Record<string, unknown>)
+              : null;
+          const firstTitle =
+            typeof firstPayload?.title === "string"
+              ? firstPayload.title
+              : "Review pending draft";
+          return (
+            <div
+              className="pending-review-strip meridian-enter meridian-enter-2"
+              role="region"
+              aria-label="Pending review"
+            >
+              <div className="pending-review-items">
+                <span className="pill pill-risk tabular">
+                  <span className="pill-dot" aria-hidden="true" />
+                  {pendingProposals} pending review
+                </span>
+                <span className="pending-review-title">{firstTitle}</span>
+              </div>
+              <Link href={`/w/${slug}/inbox`} className="small-button">
+                Review inbox →
               </Link>
             </div>
+          );
+        })()}
 
-            {tasks.length === 0 ? (
-              <div className="task-card empty-state">No tasks yet. Create one on the task board.</div>
-            ) : (
-              tasks.map((task, idx) => {
-                const isFeatured = idx === featuredIndex;
-                const riskClass =
-                  task.riskState !== "NORMAL"
-                    ? "risk"
-                    : task.status === TaskStatus.DONE
-                      ? "done"
-                      : "active";
+        <section className="task-deck meridian-enter meridian-enter-3" aria-label="Focus tasks">
+          <div className="task-deck-head">
+            <h2>Focus</h2>
+            <Link
+              href={`/w/${slug}/board`}
+              className="overview-subtle-link"
+            >
+              All tasks →
+            </Link>
+          </div>
 
-                return (
-                  <article
-                    key={task.id}
-                    className={`task-card${isFeatured ? " task-card-featured" : ""}`}
-                  >
-                    <div className="task-card-top">
-                      <span className="task-card-meta-line">
-                        {formatLabel(task.status)}
-                      </span>
-                      <span className={`status-label ${riskClass}`}>
-                        {formatLabel(task.riskState)}
-                      </span>
-                    </div>
+          {tasks.length === 0 ? (
+            <div className="task-card empty-state" style={{ display: "grid", gap: 12, justifyItems: "center" }}>
+              <span>No tasks yet.</span>
+              <Link href={`/w/${slug}/board`} className="button button-primary">
+                Create first task
+              </Link>
+            </div>
+          ) : (
+            <OverviewTaskPreview initialCount={3} items={taskCards} />
+          )}
+        </section>
 
-                    <div className="task-card-title-row">
-                      {isFeatured && (
-                        <div className="task-card-icon" aria-hidden="true">
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8-4.9-3.6h6.1z" />
-                          </svg>
-                        </div>
-                      )}
-                      <div style={{ minWidth: 0 }}>
-                        <strong>{task.title}</strong>
-                        <p>
-                          {task.blockers.length
-                            ? `${task.blockers.length} blocker${task.blockers.length === 1 ? "" : "s"} linked`
-                            : "No active blockers"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="task-card-footer">
-                      <span className="tabular text-[12px]" style={{ color: "var(--muted)" }}>
-                        {task.dueAt
-                          ? `Due ${task.dueAt.toLocaleDateString()}`
-                          : `Updated ${task.updatedAt.toLocaleDateString()}`}
-                      </span>
-                      <Link
-                        href={`/w/${slug}/board`}
-                        className="small-button"
-                      >
-                        Open board
-                      </Link>
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </section>
-
-          <div className="stack">
-            <section className="widget-note" aria-label="Launch brief">
-              <div className="widget-note-head">
+        <div className="meridian-enter meridian-enter-4">
+          <OverviewDisclosure
+            storageKey={`meridian:overview-details:${slug}`}
+            label="Workspace details"
+            summaryItems={disclosureSummary}
+          >
+            <section className="panel glass-card-strong" aria-label="Launch brief">
+              <div className="panel-head">
                 <h2>{brief?.title ?? "Launch brief"}</h2>
                 <Link
                   href={`/w/${slug}/docs`}
@@ -205,15 +254,17 @@ export default async function OverviewPage({ params }: Props) {
                   </svg>
                 </Link>
               </div>
-              <blockquote>
-                {brief?.chunks[0]?.content.slice(0, 180) ??
-                  "Add briefs or meeting notes in Documents to search them across your workspace."}
-              </blockquote>
-              <div className="widget-note-foot">
-                <span>Uploaded text is stored as data only.</span>
-                <Link href={`/w/${slug}/docs`} style={{ fontWeight: 600, color: "var(--widget-note-ink)" }}>
-                  Docs
-                </Link>
+              <div style={{ padding: "16px 20px 18px", display: "grid", gap: 12 }}>
+                <blockquote style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, color: "var(--ink)" }}>
+                  {brief?.chunks[0]?.content.slice(0, 180) ??
+                    "Add briefs or meeting notes in Documents to search them across your workspace."}
+                </blockquote>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 12, color: "var(--muted)" }}>
+                  <span>Stored as searchable data</span>
+                  <Link href={`/w/${slug}/docs`} style={{ fontWeight: 600, color: "var(--accent-bright)" }}>
+                    Docs
+                  </Link>
+                </div>
               </div>
             </section>
 
@@ -273,8 +324,8 @@ export default async function OverviewPage({ params }: Props) {
                 <Link
                   href={`/w/${slug}/audit`}
                   className="widget-arrow-btn"
-                  aria-label="Open full activity log"
-                  title="Open full activity log"
+                  aria-label="Open full activity"
+                  title="Open full activity"
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <line x1="7" y1="17" x2="17" y2="7" />
@@ -300,21 +351,23 @@ export default async function OverviewPage({ params }: Props) {
                         <div className="status-bar-seg done" style={{ width: `${(doneCount / safeTotal) * 100}%` }} />
                       )}
                     </div>
-                    <div
-                      className="tabular"
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: "6px 12px",
-                        marginTop: 8,
-                        fontSize: 11,
-                        color: "var(--muted)",
-                      }}
-                    >
-                      <span>{todoCount} planned</span>
-                      <span>{inProgressCount} active</span>
-                      <span>{blockedCount} blocked</span>
-                      <span>{doneCount} done</span>
+                    <div className="status-legend">
+                      <span className="status-legend-item">
+                        <span className="status-legend-dot todo" aria-hidden="true" />
+                        {todoCount} planned
+                      </span>
+                      <span className="status-legend-item">
+                        <span className="status-legend-dot progress" aria-hidden="true" />
+                        {inProgressCount} active
+                      </span>
+                      <span className="status-legend-item">
+                        <span className="status-legend-dot blocked" aria-hidden="true" />
+                        {blockedCount} blocked
+                      </span>
+                      <span className="status-legend-item">
+                        <span className="status-legend-dot done" aria-hidden="true" />
+                        {doneCount} done
+                      </span>
                     </div>
                   </div>
                 )}
@@ -330,7 +383,7 @@ export default async function OverviewPage({ params }: Props) {
                         <div className="activity-line"><i className="activity-dot" /></div>
                         <div>
                           <p>{event.action.replaceAll("_", " ").toLowerCase()}</p>
-                          <time className="tabular">{event.createdAt.toLocaleString()}</time>
+                          <time className="tabular">{formatDateTime(event.createdAt)}</time>
                         </div>
                       </div>
                     ))
@@ -338,7 +391,7 @@ export default async function OverviewPage({ params }: Props) {
                 </div>
               </div>
             </section>
-          </div>
+          </OverviewDisclosure>
         </div>
       </div>
     </main>

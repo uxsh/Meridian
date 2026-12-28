@@ -32,7 +32,7 @@ const features = [
   },
   {
     index: "06",
-    title: "Activity log",
+    title: "Activity",
     body: "See workspace actions, approvals, and key changes in one append-only Postgres table.",
   },
 ];

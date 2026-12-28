@@ -6,6 +6,7 @@ import { aggregateReactions, channelDisplayName } from "@/lib/channels";
 import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { listOnlineUserIds, touchPresence } from "@/lib/presence";
+import { maybeTriggerSchedulerTick } from "@/lib/scheduler";
 import { requireWorkspace } from "@/lib/tenant";
 
 type Props = { params: Promise<{ slug: string; channelSlug: string }> };
@@ -21,8 +22,13 @@ export default async function ChannelDetailPage({ params }: Props) {
   }
 
   await touchPresence(context.workspace.id, context.user.id);
+  maybeTriggerSchedulerTick(context.workspace.id);
 
-  const [channels, readStates, memberships, onlineUserIds] = await Promise.all([
+  const visibleFilter = {
+    OR: [{ deliverAt: null }, { deliveredAt: { not: null } }],
+  };
+
+  const [channels, readStates, memberships, onlineUserIds, savedRows] = await Promise.all([
     prisma.channel.findMany({
       where: accessibleChannelsWhere(context.workspace.id, context.user.id),
       orderBy: { createdAt: "asc" },
@@ -33,7 +39,7 @@ export default async function ChannelDetailPage({ params }: Props) {
           },
         },
         _count: {
-          select: { messages: { where: { parentId: null, deletedAt: null } } },
+          select: { messages: { where: { parentId: null, deletedAt: null, ...visibleFilter } } },
         },
       },
     }),
@@ -47,7 +53,15 @@ export default async function ChannelDetailPage({ params }: Props) {
       orderBy: { user: { displayName: "asc" } },
     }),
     listOnlineUserIds(context.workspace.id),
+    prisma.savedItem.findMany({
+      where: { workspaceId: context.workspace.id, userId: context.user.id, messageId: { not: null } },
+      select: { messageId: true },
+    }),
   ]);
+
+  const savedSet = new Set(
+    savedRows.map((row) => row.messageId).filter((id): id is string => Boolean(id)),
+  );
 
   const active = channels.find((channel) => channel.slug === channelSlug);
   if (!active) notFound();
@@ -63,6 +77,7 @@ export default async function ChannelDetailPage({ params }: Props) {
           workspaceId: context.workspace.id,
           parentId: null,
           deletedAt: null,
+          ...visibleFilter,
           authorId: { not: context.user.id },
           ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}),
         },
@@ -77,12 +92,13 @@ export default async function ChannelDetailPage({ params }: Props) {
       workspaceId: context.workspace.id,
       parentId: null,
       deletedAt: null,
+      ...visibleFilter,
     },
     orderBy: { createdAt: "asc" },
     include: {
       author: { select: { id: true, displayName: true } },
       reactions: { select: { emoji: true, userId: true } },
-      _count: { select: { replies: { where: { deletedAt: null } } } },
+      _count: { select: { replies: { where: { deletedAt: null, ...visibleFilter } } } },
     },
   });
 
@@ -91,14 +107,21 @@ export default async function ChannelDetailPage({ params }: Props) {
       userId: m.user.id,
       displayName: m.user.displayName,
       email: m.user.email,
+      isModerator: m.isModerator,
     }));
     return {
       id: channel.id,
       name: channel.name,
       slug: channel.slug,
       description: channel.description,
+      topic: channel.topic,
+      canvas: channel.canvas,
       isPrivate: channel.isPrivate,
       isDirect: channel.isDirect,
+      isAnnouncement: channel.isAnnouncement,
+      readOnlyForViewers: channel.readOnlyForViewers,
+      retentionDays: channel.retentionDays,
+      archivedAt: channel.archivedAt?.toISOString() ?? null,
       displayName: channelDisplayName(
         { name: channel.name, isDirect: channel.isDirect, members },
         context.user.id,
@@ -142,6 +165,12 @@ export default async function ChannelDetailPage({ params }: Props) {
         replyCount: message._count.replies,
         pinnedAt: message.pinnedAt?.toISOString() ?? null,
         pinnedById: message.pinnedById ?? null,
+        forwardedFromId: message.forwardedFromId ?? null,
+        forwardedAuthorName: message.forwardedAuthorName ?? null,
+        forwardedChannelName: message.forwardedChannelName ?? null,
+        deliverAt: message.deliverAt?.toISOString() ?? null,
+        deliveredAt: message.deliveredAt?.toISOString() ?? null,
+        saved: savedSet.has(message.id),
         reactions: aggregateReactions(message.reactions, context.user.id),
         editedAt: message.editedAt?.toISOString() ?? null,
         createdAt: message.createdAt.toISOString(),

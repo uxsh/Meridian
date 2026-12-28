@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -17,6 +18,8 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
   const router = useRouter();
   const [email, setEmail] = useState(demoMode ? "alex@meridian.team" : "");
   const [password, setPassword] = useState(demoMode ? "meridian-demo" : "");
+  const [totpCode, setTotpCode] = useState("");
+  const [requiresTotp, setRequiresTotp] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -28,7 +31,11 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email,
+          password,
+          ...(requiresTotp && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        }),
       });
       const result: unknown = await response.json();
       if (!response.ok) {
@@ -40,6 +47,15 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
             ? result.error
             : "Unable to sign in";
         setError(message);
+        return;
+      }
+      if (
+        typeof result === "object" &&
+        result !== null &&
+        "requiresTotp" in result &&
+        (result as { requiresTotp?: boolean }).requiresTotp
+      ) {
+        setRequiresTotp(true);
         return;
       }
       if (
@@ -70,6 +86,7 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
           autoComplete="email"
           required
           value={email}
+          disabled={requiresTotp}
           onChange={(event) => setEmail(event.currentTarget.value)}
         />
       </label>
@@ -81,14 +98,50 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
           autoComplete="current-password"
           required
           value={password}
+          disabled={requiresTotp}
           onChange={(event) => setPassword(event.currentTarget.value)}
         />
       </label>
+      {requiresTotp && (
+        <label className="field">
+          AUTHENTICATOR CODE (6 DIGITS)
+          <input
+            name="totpCode"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="\d{6}"
+            maxLength={6}
+            required
+            value={totpCode}
+            onChange={(event) => setTotpCode(event.currentTarget.value.replace(/\D/g, ""))}
+            placeholder="123456"
+          />
+        </label>
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="button button-primary" type="submit" disabled={loading} style={{ width: "100%", marginTop: 9 }}>
-        {loading ? "Signing in…" : "Sign in"}
+        {loading ? "Signing in…" : requiresTotp ? "Verify & sign in" : "Sign in"}
       </button>
-      {demoMode && (
+      <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+        {requiresTotp ? (
+          <button
+            type="button"
+            className="small-button"
+            onClick={() => {
+              setRequiresTotp(false);
+              setTotpCode("");
+              setError("");
+            }}
+          >
+            Back
+          </button>
+        ) : <span />}
+        <Link href="/reset" style={{ color: "var(--accent-bright)" }}>
+          Have an invite or reset link?
+        </Link>
+      </div>
+      {demoMode && !requiresTotp && (
         <div className="demo-credentials" style={{ marginTop: 14 }}>
           <strong>Demo accounts</strong>{" "}
           <span style={{ color: "var(--muted)", fontSize: 12 }}>

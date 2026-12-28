@@ -1,5 +1,7 @@
+import { notFound, redirect } from "next/navigation";
 import { WorkspaceRole } from "@prisma/client";
 import { DocumentTools } from "@/app/components/document-tools";
+import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -7,7 +9,15 @@ type Props = { params: Promise<{ slug: string }> };
 
 export default async function DocumentsPage({ params }: Props) {
   const { slug } = await params;
-  const { workspace, membership } = await requireWorkspace(slug);
+  let context: Awaited<ReturnType<typeof requireWorkspace>>;
+  try {
+    context = await requireWorkspace(slug);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) redirect("/login");
+    if (error instanceof HttpError && error.status === 404) notFound();
+    throw error;
+  }
+  const { workspace, membership } = context;
   const canEdit = membership.role !== WorkspaceRole.VIEWER;
 
   const documents = await prisma.workspaceDocument.findMany({
@@ -31,8 +41,8 @@ export default async function DocumentsPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">DOCUMENTS</p>
-            <h1>Documents</h1>
+            <p className="eyebrow">KNOWLEDGE</p>
+            <h1>Docs</h1>
             <p>Upload files from your device or paste notes to search across the workspace.</p>
           </div>
         </div>

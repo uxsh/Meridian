@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/app/components/toast-provider";
+import { formatDate } from "@/lib/format-date";
+import { useFocusTrap } from "@/app/components/use-focus-trap";
 import {
   ACCEPT_ATTRIBUTE,
   MAX_UPLOAD_BYTES,
@@ -26,6 +29,7 @@ export type SavedDocumentItem = {
 type Citation = {
   chunkId: string;
   documentId: string;
+  messageId?: string;
   channelSlug?: string;
   title: string;
   kind: string;
@@ -53,7 +57,12 @@ export function DocumentTools({
   initialDocuments: SavedDocumentItem[];
 }) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const addModalRef = useRef<HTMLDivElement | null>(null);
+  const previewModalRef = useRef<HTMLDivElement | null>(null);
+
+  const [showAddModal, setShowAddModal] = useState(false);
   const [mode, setMode] = useState<"upload" | "paste">("upload");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -67,8 +76,42 @@ export function DocumentTools({
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const [documents, setDocuments] = useState<SavedDocumentItem[]>(initialDocuments);
+  const [savedDocIds, setSavedDocIds] = useState<Set<string>>(() => new Set());
   const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+
+  useFocusTrap(addModalRef, showAddModal, () => setShowAddModal(false));
+  useFocusTrap(previewModalRef, Boolean(previewDoc), () => setPreviewDoc(null));
+
+  async function copyHash(hash: string) {
+    try {
+      await navigator.clipboard.writeText(hash);
+      pushToast("Copied SHA-256 hash.", "success");
+    } catch {
+      pushToast("Could not copy hash to clipboard.", "error");
+    }
+  }
+
+  async function toggleSaveDoc(documentId: string) {
+    try {
+      const response = await fetch(`/api/w/${slug}/saved`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ documentId }),
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as { saved: boolean };
+      setSavedDocIds((prev) => {
+        const next = new Set(prev);
+        if (data.saved) next.add(documentId);
+        else next.delete(documentId);
+        return next;
+      });
+      pushToast(data.saved ? "Saved to your bookmarks." : "Removed from bookmarks.", "info");
+    } catch {
+      pushToast("Could not update bookmark.", "error");
+    }
+  }
 
   function pickFile(file: File | null) {
     setMessage("");
@@ -138,8 +181,10 @@ export function DocumentTools({
         error?: string;
       };
       if (!response.ok || !data.document) {
+        const msg = data.error ?? "File could not be uploaded.";
         setIsError(true);
-        setMessage(data.error ?? "File could not be uploaded.");
+        setMessage(msg);
+        pushToast(msg, "error");
         return;
       }
       if (!data.duplicate) {
@@ -158,19 +203,21 @@ export function DocumentTools({
           ...prev,
         ]);
       }
-      setMessage(
-        data.duplicate
-          ? "This exact file is already saved in the workspace."
-          : `Uploaded "${data.document.fileName ?? data.document.title}" and indexed for search.`,
-      );
+      const msg = data.duplicate
+        ? "This exact file is already saved in the workspace."
+        : `Uploaded "${data.document.fileName ?? data.document.title}" and indexed for search.`;
+      setMessage(msg);
+      pushToast(msg, data.duplicate ? "info" : "success");
       setSelectedFile(null);
       setUploadTitle("");
       setUploadNotes("");
       if (fileInputRef.current) fileInputRef.current.value = "";
+      setShowAddModal(false);
       router.refresh();
     } catch {
       setIsError(true);
       setMessage("Network error while uploading file.");
+      pushToast("Network error while uploading file.", "error");
     } finally {
       setSubmitting(false);
     }
@@ -205,8 +252,10 @@ export function DocumentTools({
         error?: string;
       };
       if (!response.ok || !result.document) {
+        const msg = result.error ?? "Document could not be added.";
         setIsError(true);
-        setMessage(result.error ?? "Document could not be added.");
+        setMessage(msg);
+        pushToast(msg, "error");
         return;
       }
       if (!result.duplicate) {
@@ -225,16 +274,18 @@ export function DocumentTools({
           ...prev,
         ]);
       }
-      setMessage(
-        result.duplicate
-          ? "This exact document is already in the workspace."
-          : "Document added and indexed.",
-      );
+      const msg = result.duplicate
+        ? "This exact document is already in the workspace."
+        : "Document added and indexed.";
+      setMessage(msg);
+      pushToast(msg, result.duplicate ? "info" : "success");
       form.reset();
+      setShowAddModal(false);
       router.refresh();
     } catch {
       setIsError(true);
       setMessage("Network error while saving document.");
+      pushToast("Network error while saving document.", "error");
     } finally {
       setSubmitting(false);
     }
@@ -297,17 +348,22 @@ export function DocumentTools({
       });
       const data = (await response.json()) as { error?: string };
       if (!response.ok) {
+        const msg = data.error ?? "Could not delete document.";
         setIsError(true);
-        setMessage(data.error ?? "Could not delete document.");
+        setMessage(msg);
+        pushToast(msg, "error");
         return;
       }
       setDocuments((prev) => prev.filter((item) => item.id !== doc.id));
       if (previewDoc?.id === doc.id) setPreviewDoc(null);
-      setMessage(`Deleted "${doc.title}".`);
+      const msg = `Deleted "${doc.title}".`;
+      setMessage(msg);
+      pushToast(msg, "info");
       router.refresh();
     } catch {
       setIsError(true);
       setMessage("Network error while deleting document.");
+      pushToast("Network error while deleting document.", "error");
     } finally {
       setDeletingId(null);
     }
@@ -315,194 +371,42 @@ export function DocumentTools({
 
   return (
     <div className="stack" style={{ marginBottom: 17 }}>
-      {canEdit ? (
-        <div className="panel glass-card-strong stack" style={{ padding: 19 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-            <h2 className="section-title" style={{ margin: 0 }}>Add document</h2>
-            <div style={{ display: "inline-flex", gap: 6 }}>
-              <button
-                type="button"
-                className={mode === "upload" ? "small-button approve" : "small-button"}
-                onClick={() => {
-                  setMode("upload");
-                  setMessage("");
-                  setIsError(false);
-                }}
-              >
-                Upload file
-              </button>
-              <button
-                type="button"
-                className={mode === "paste" ? "small-button approve" : "small-button"}
-                onClick={() => {
-                  setMode("paste");
-                  setMessage("");
-                  setIsError(false);
-                }}
-              >
-                Paste text
-              </button>
-            </div>
-          </div>
+      {/* Search & Primary Action lead the Docs screen */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <form className="toolbar" onSubmit={handleSearch} style={{ flex: 1, minWidth: 240, margin: 0 }}>
+          <input
+            className="search-input"
+            name="q"
+            placeholder="Search messages and docs (try in:#general, from:alex, kind:doc)…"
+            aria-label="Search workspace knowledge"
+            required
+          />
+          <button className="small-button" type="submit">Search</button>
+        </form>
+        {canEdit && (
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => {
+              setMessage("");
+              setIsError(false);
+              setShowAddModal(true);
+            }}
+          >
+            + Add document
+          </button>
+        )}
+      </div>
 
-          {mode === "upload" ? (
-            <form className="stack" onSubmit={handleUpload}>
-              <div
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                aria-label="Choose a file to upload from your device"
-                style={{
-                  border: `1.5px dashed ${dragging || selectedFile ? "var(--accent-bright)" : "var(--glass-border-subtle)"}`,
-                  borderRadius: 14,
-                  padding: "22px 18px",
-                  textAlign: "center",
-                  cursor: "pointer",
-                  background: dragging
-                    ? "var(--accent-soft)"
-                    : "var(--glass-input-bg)",
-                }}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={ACCEPT_ATTRIBUTE}
-                  style={{ display: "none" }}
-                  onChange={(event) => pickFile(event.currentTarget.files?.[0] ?? null)}
-                />
-                {selectedFile ? (
-                  <div>
-                    <strong style={{ display: "block", fontSize: 14, color: "var(--ink)" }}>
-                      {selectedFile.name}
-                    </strong>
-                    <span className="tabular" style={{ fontSize: 12, color: "var(--muted)" }}>
-                      {formatBytes(selectedFile.size)} · click to choose a different file
-                    </span>
-                  </div>
-                ) : (
-                  <div>
-                    <strong style={{ display: "block", fontSize: 14, color: "var(--ink)" }}>
-                      Drop a file here or click to browse
-                    </strong>
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                      Max 5 MB · .txt, .md, .csv, .json, .log, .pdf, .png, .jpg, .webp
-                    </span>
-                  </div>
-                )}
-              </div>
+      <p style={{ margin: "-6px 0 0", color: "var(--muted)", fontSize: 12 }}>
+        Filters: <code className="inline-kbd">in:#general</code> <code className="inline-kbd">from:alex</code> <code className="inline-kbd">kind:message</code> <code className="inline-kbd">kind:doc</code> <code className="inline-kbd">kind:saved</code>
+      </p>
 
-              <div className="form-row">
-                <label className="field" style={{ margin: 0 }}>
-                  DOCUMENT TITLE (OPTIONAL)
-                  <input
-                    value={uploadTitle}
-                    onChange={(event) => setUploadTitle(event.currentTarget.value)}
-                    maxLength={180}
-                    placeholder="Uses file name if left blank"
-                  />
-                </label>
-                <label className="field" style={{ margin: 0 }}>
-                  DOCUMENT TYPE
-                  <select
-                    value={uploadKind}
-                    onChange={(event) => setUploadKind(event.currentTarget.value)}
-                  >
-                    <option value="LAUNCH_BRIEF">Launch brief</option>
-                    <option value="MEETING_TRANSCRIPT">Meeting transcript</option>
-                    <option value="STATUS_UPDATE">Status update</option>
-                  </select>
-                </label>
-              </div>
-              <label className="field" style={{ margin: 0 }}>
-                NOTES (OPTIONAL, MAKES PDF/IMAGE FILES SEARCHABLE)
-                <textarea
-                  value={uploadNotes}
-                  onChange={(event) => setUploadNotes(event.currentTarget.value)}
-                  rows={2}
-                  maxLength={4000}
-                  placeholder="Add a short summary or keywords for this file…"
-                />
-              </label>
-              <div>
-                <button
-                  className="button button-primary"
-                  type="submit"
-                  disabled={submitting || !selectedFile}
-                >
-                  {submitting ? "Uploading…" : "Upload to workspace"}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form className="stack" onSubmit={handlePasteIngest}>
-              <div className="form-row">
-                <label className="field" style={{ margin: 0 }}>
-                  DOCUMENT TITLE
-                  <input
-                    name="title"
-                    required
-                    maxLength={180}
-                    placeholder="Launch brief — autumn release"
-                  />
-                </label>
-                <label className="field" style={{ margin: 0 }}>
-                  DOCUMENT TYPE
-                  <select name="kind" defaultValue="LAUNCH_BRIEF">
-                    <option value="LAUNCH_BRIEF">Launch brief</option>
-                    <option value="MEETING_TRANSCRIPT">Meeting transcript</option>
-                    <option value="STATUS_UPDATE">Status update</option>
-                  </select>
-                </label>
-              </div>
-              <label className="field" style={{ margin: 0 }}>
-                SOURCE CONTENT
-                <textarea
-                  name="content"
-                  required
-                  rows={5}
-                  maxLength={100000}
-                  placeholder="Paste team notes or briefs to index for search and proposals."
-                />
-              </label>
-              <div>
-                <button className="button button-primary" type="submit" disabled={submitting}>
-                  {submitting ? "Saving…" : "Save to workspace"}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      ) : (
+      {!canEdit && (
         <div className="callout" role="status">
           Viewer role: you can search, preview, and download documents. Ask a Member or Admin to upload new files.
         </div>
       )}
-
-      <form className="toolbar" onSubmit={handleSearch}>
-        <input
-          className="search-input"
-          name="q"
-          placeholder="Search messages and docs (try in:#general, from:alex, kind:doc)…"
-          aria-label="Search workspace knowledge"
-          required
-        />
-        <button className="small-button" type="submit">Search</button>
-      </form>
-      <p style={{ margin: "-6px 0 0", color: "var(--muted)", fontSize: 12 }}>
-        Filters: <code className="inline-kbd">in:#general</code> <code className="inline-kbd">from:alex</code> <code className="inline-kbd">kind:message</code> <code className="inline-kbd">kind:doc</code>
-      </p>
 
       {message && (
         <p className={isError ? "form-error" : "success-message"} role="status" style={{ margin: 0 }}>
@@ -522,11 +426,11 @@ export function DocumentTools({
                 <h3>{result.title}</h3>
                 <p>{result.quote}</p>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
                 <span className="pill">{result.kind.replaceAll("_", " ")}</span>
                 {result.kind === "MESSAGE" && result.channelSlug ? (
                   <Link
-                    href={`/w/${slug}/channels/${result.channelSlug}`}
+                    href={`/w/${slug}/channels/${result.channelSlug}${result.messageId ? `?msg=${encodeURIComponent(result.messageId)}` : ""}`}
                     className="small-button"
                   >
                     Open chat
@@ -549,35 +453,51 @@ export function DocumentTools({
       <section className="panel glass-card-strong">
         <div className="panel-head">
           <h2>Saved documents</h2>
-          <span className="tabular">{String(documents.length).padStart(2, "0")} saved</span>
+          <span className="tabular">{documents.length} saved</span>
         </div>
         {documents.length === 0 ? (
-          <div className="empty-state">No documents yet.</div>
+          <div className="empty-state" style={{ display: "grid", gap: 12, justifyItems: "center", padding: 36 }}>
+            <span>No documents yet.</span>
+            {canEdit && (
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => setShowAddModal(true)}
+              >
+                + Add document
+              </button>
+            )}
+          </div>
         ) : (
           <div className="doc-list">
             {documents.map((document) => (
               <article className="doc-item" key={document.id}>
                 <div style={{ minWidth: 0 }}>
                   <h3>{document.title}</h3>
-                  <p>
+                  <p className="tabular">
                     {document.kind.replaceAll("_", " ").toLowerCase()}
                     {document.fileName ? ` · ${document.fileName}` : ""}
                     {document.fileSize ? ` · ${formatBytes(document.fileSize)}` : ""}
-                    {` · ${document.chunkCount} chunks · ${new Date(document.createdAt).toLocaleDateString()}`}
+                    {` · ${document.chunkCount} chunk${document.chunkCount === 1 ? "" : "s"} · ${formatDate(document.createdAt)}`}
                   </p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0 }}>
-                  <span
-                    className="tabular"
-                    style={{
-                      fontSize: 11.5,
-                      color: "var(--muted)",
-                      fontFamily: "var(--font-geist-mono), monospace",
-                      whiteSpace: "nowrap",
-                    }}
+                  <button
+                    type="button"
+                    className="sha-chip"
+                    onClick={() => void copyHash(document.contentHash)}
+                    aria-label={`Copy SHA-256 hash for ${document.title}`}
+                    title={`Copy full SHA-256: ${document.contentHash}`}
                   >
-                    {document.contentHash.slice(0, 8)}
-                  </span>
+                    sha256:{document.contentHash.slice(0, 8)}
+                  </button>
+                  <button
+                    type="button"
+                    className={savedDocIds.has(document.id) ? "small-button approve" : "small-button"}
+                    onClick={() => void toggleSaveDoc(document.id)}
+                  >
+                    {savedDocIds.has(document.id) ? "Saved" : "Save"}
+                  </button>
                   <button
                     type="button"
                     className="small-button"
@@ -610,6 +530,199 @@ export function DocumentTools({
         )}
       </section>
 
+      {showAddModal && canEdit && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add document"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShowAddModal(false);
+          }}
+        >
+          <div ref={addModalRef} className="modal-card glass-modal stack" style={{ maxWidth: 640 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+              <h2 style={{ margin: 0 }}>Add document</h2>
+              <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                <button
+                  type="button"
+                  className={mode === "upload" ? "filter-chip active" : "filter-chip"}
+                  onClick={() => {
+                    setMode("upload");
+                    setMessage("");
+                    setIsError(false);
+                  }}
+                >
+                  Upload file
+                </button>
+                <button
+                  type="button"
+                  className={mode === "paste" ? "filter-chip active" : "filter-chip"}
+                  onClick={() => {
+                    setMode("paste");
+                    setMessage("");
+                    setIsError(false);
+                  }}
+                >
+                  Paste text
+                </button>
+                <button
+                  type="button"
+                  className="small-button"
+                  aria-label="Close add document modal"
+                  onClick={() => setShowAddModal(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {mode === "upload" ? (
+              <form className="stack" onSubmit={handleUpload}>
+                <div
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  aria-label="Choose a file to upload from your device"
+                  style={{
+                    border: `1.5px dashed ${dragging || selectedFile ? "var(--accent-bright)" : "var(--glass-tier3-border)"}`,
+                    borderRadius: 14,
+                    padding: "22px 18px",
+                    textAlign: "center",
+                    cursor: "pointer",
+                    background: dragging ? "var(--accent-soft)" : "var(--glass-tier3-bg)",
+                  }}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ACCEPT_ATTRIBUTE}
+                    style={{ display: "none" }}
+                    onChange={(event) => pickFile(event.currentTarget.files?.[0] ?? null)}
+                  />
+                  {selectedFile ? (
+                    <div>
+                      <strong style={{ display: "block", fontSize: 14, color: "var(--ink)" }}>
+                        {selectedFile.name}
+                      </strong>
+                      <span className="tabular" style={{ fontSize: 12, color: "var(--muted)" }}>
+                        {formatBytes(selectedFile.size)} · click to choose a different file
+                      </span>
+                    </div>
+                  ) : (
+                    <div>
+                      <strong style={{ display: "block", fontSize: 14, color: "var(--ink)" }}>
+                        Drop a file here or click to browse
+                      </strong>
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Max 5 MB · .txt, .md, .csv, .json, .log, .pdf, .png, .jpg, .webp
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="form-row">
+                  <label className="field" style={{ margin: 0 }}>
+                    DOCUMENT TITLE (OPTIONAL)
+                    <input
+                      value={uploadTitle}
+                      onChange={(event) => setUploadTitle(event.currentTarget.value)}
+                      maxLength={180}
+                      placeholder="Uses file name if left blank"
+                    />
+                  </label>
+                  <label className="field" style={{ margin: 0 }}>
+                    DOCUMENT TYPE
+                    <select
+                      value={uploadKind}
+                      onChange={(event) => setUploadKind(event.currentTarget.value)}
+                    >
+                      <option value="LAUNCH_BRIEF">Launch brief</option>
+                      <option value="MEETING_TRANSCRIPT">Meeting transcript</option>
+                      <option value="STATUS_UPDATE">Status update</option>
+                    </select>
+                  </label>
+                </div>
+                <label className="field" style={{ margin: 0 }}>
+                  NOTES (OPTIONAL — PDF &amp; TEXT FILES ARE INDEXED AUTOMATICALLY)
+                  <textarea
+                    value={uploadNotes}
+                    onChange={(event) => setUploadNotes(event.currentTarget.value)}
+                    rows={2}
+                    maxLength={4000}
+                    placeholder="Add a short summary or keywords for this file…"
+                  />
+                </label>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button type="button" className="small-button" onClick={() => setShowAddModal(false)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="button button-primary"
+                    type="submit"
+                    disabled={submitting || !selectedFile}
+                  >
+                    {submitting ? "Uploading…" : "Upload to workspace"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form className="stack" onSubmit={handlePasteIngest}>
+                <div className="form-row">
+                  <label className="field" style={{ margin: 0 }}>
+                    DOCUMENT TITLE
+                    <input
+                      name="title"
+                      required
+                      maxLength={180}
+                      placeholder="Launch brief — autumn release"
+                    />
+                  </label>
+                  <label className="field" style={{ margin: 0 }}>
+                    DOCUMENT TYPE
+                    <select name="kind" defaultValue="LAUNCH_BRIEF">
+                      <option value="LAUNCH_BRIEF">Launch brief</option>
+                      <option value="MEETING_TRANSCRIPT">Meeting transcript</option>
+                      <option value="STATUS_UPDATE">Status update</option>
+                    </select>
+                  </label>
+                </div>
+                <label className="field" style={{ margin: 0 }}>
+                  SOURCE CONTENT
+                  <textarea
+                    name="content"
+                    required
+                    rows={5}
+                    maxLength={100000}
+                    placeholder="Paste team notes or briefs to index for search and proposals."
+                  />
+                </label>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <button type="button" className="small-button" onClick={() => setShowAddModal(false)}>
+                    Cancel
+                  </button>
+                  <button className="button button-primary" type="submit" disabled={submitting}>
+                    {submitting ? "Saving…" : "Save to workspace"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
       {previewDoc && (
         <div
           className="modal-backdrop"
@@ -620,15 +733,25 @@ export function DocumentTools({
             if (event.target === event.currentTarget) setPreviewDoc(null);
           }}
         >
-          <div className="modal-card glass-modal stack" style={{ maxWidth: 720, maxHeight: "82vh", overflowY: "auto" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+          <div ref={previewModalRef} className="modal-card glass-modal stack" style={{ maxWidth: 720, maxHeight: "82vh", overflowY: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
               <div style={{ minWidth: 0 }}>
                 <h2 style={{ margin: 0 }}>{previewDoc.title}</h2>
-                <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 12.5 }}>
-                  {previewDoc.fileName ? `${previewDoc.fileName} · ` : ""}
-                  {previewDoc.fileSize ? `${formatBytes(previewDoc.fileSize)} · ` : ""}
-                  SHA-256 {previewDoc.contentHash.slice(0, 12)}
-                </p>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+                  <span className="tabular" style={{ color: "var(--muted)", fontSize: 12.5 }}>
+                    {previewDoc.fileName ? `${previewDoc.fileName}` : previewDoc.kind.replaceAll("_", " ").toLowerCase()}
+                    {previewDoc.fileSize ? ` · ${formatBytes(previewDoc.fileSize)}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="sha-chip"
+                    onClick={() => void copyHash(previewDoc.contentHash)}
+                    aria-label="Copy SHA-256 hash"
+                    title={`Copy full SHA-256: ${previewDoc.contentHash}`}
+                  >
+                    SHA-256 {previewDoc.contentHash.slice(0, 12)}
+                  </button>
+                </div>
               </div>
               <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
                 <a
@@ -657,8 +780,8 @@ export function DocumentTools({
                   maxHeight: 380,
                   objectFit: "contain",
                   borderRadius: 12,
-                  border: "1px solid var(--glass-border-subtle)",
-                  background: "var(--glass-input-bg)",
+                  border: "1px solid var(--glass-tier3-border)",
+                  background: "var(--glass-tier3-bg)",
                 }}
               />
             )}
@@ -671,8 +794,8 @@ export function DocumentTools({
                 lineHeight: 1.6,
                 padding: 14,
                 borderRadius: 12,
-                border: "1px solid var(--glass-border-subtle)",
-                background: "var(--glass-input-bg)",
+                border: "1px solid var(--glass-tier3-border)",
+                background: "var(--glass-tier3-bg)",
                 color: "var(--ink)",
                 fontFamily: "var(--font-geist-mono), monospace",
               }}

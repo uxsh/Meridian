@@ -24,6 +24,27 @@ export type WorkspaceEventPayload = {
     pinnedAt: string | null;
     pinnedById: string | null;
   };
+  typing?: {
+    channelId: string;
+    userId: string;
+    displayName: string;
+  };
+  reminder?: {
+    id: string;
+    userId: string;
+    text: string;
+    channelId: string | null;
+    messageId: string | null;
+    dueAt: string;
+  };
+  channelUpdate?: {
+    channelId: string;
+    slug: string;
+    topic?: string;
+    archivedAt?: string | null;
+    isAnnouncement?: boolean;
+    readOnlyForViewers?: boolean;
+  };
 };
 
 type EventListener = (event: WorkspaceEventPayload) => void;
@@ -34,7 +55,10 @@ const globalForEvents = globalThis as typeof globalThis & {
   meridianSubRedis?: IORedis | null;
   meridianRedisChannelCounts?: Map<string, number>;
   meridianSubListenerAttached?: boolean;
+  meridianEventsRetryAfter?: number;
 };
+
+const EVENTS_RETRY_COOLDOWN_MS = 30_000;
 
 function getBus(): EventEmitter {
   if (!globalForEvents.meridianEventBus) {
@@ -52,14 +76,16 @@ function channelName(workspaceId: string): string {
 function getPubClient(): IORedis | null {
   const redisUrl = process.env.REDIS_URL?.trim();
   if (!redisUrl) return null;
-  if (!globalForEvents.meridianPubRedis) {
+  if ((globalForEvents.meridianEventsRetryAfter ?? 0) > Date.now()) return null;
+  if (!globalForEvents.meridianPubRedis || globalForEvents.meridianPubRedis.status === "end") {
     const client = new IORedis(redisUrl, {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
       lazyConnect: true,
+      retryStrategy: () => null,
     });
     client.on("error", () => {
-      // Handled gracefully with in-process fallback.
+      globalForEvents.meridianEventsRetryAfter = Date.now() + EVENTS_RETRY_COOLDOWN_MS;
     });
     globalForEvents.meridianPubRedis = client;
   }
@@ -69,16 +95,19 @@ function getPubClient(): IORedis | null {
 function getSubClient(): IORedis | null {
   const redisUrl = process.env.REDIS_URL?.trim();
   if (!redisUrl) return null;
-  if (!globalForEvents.meridianSubRedis) {
+  if ((globalForEvents.meridianEventsRetryAfter ?? 0) > Date.now()) return null;
+  if (!globalForEvents.meridianSubRedis || globalForEvents.meridianSubRedis.status === "end") {
     const client = new IORedis(redisUrl, {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
       lazyConnect: true,
+      retryStrategy: () => null,
     });
     client.on("error", () => {
-      // Handled gracefully with in-process fallback.
+      globalForEvents.meridianEventsRetryAfter = Date.now() + EVENTS_RETRY_COOLDOWN_MS;
     });
     globalForEvents.meridianSubRedis = client;
+    globalForEvents.meridianSubListenerAttached = false;
   }
   const sub = globalForEvents.meridianSubRedis;
   if (!globalForEvents.meridianSubListenerAttached) {

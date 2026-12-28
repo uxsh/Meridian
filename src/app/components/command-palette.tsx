@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { useFocusTrap } from "@/app/components/use-focus-trap";
 
 type ChannelLink = {
   id: string;
@@ -50,6 +51,9 @@ export function CommandPalette({
   const [searching, setSearching] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const paletteCardRef = useRef<HTMLDivElement | null>(null);
+
+  useFocusTrap(paletteCardRef, open, () => setOpen(false));
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -113,17 +117,21 @@ export function CommandPalette({
     const navItems: PaletteEntry[] = [
       { id: "nav-overview", group: "Views", label: "Overview", href: `/w/${slug}/overview` },
       { id: "nav-channels", group: "Views", label: "Channels", href: `/w/${slug}/channels` },
-      { id: "nav-board", group: "Views", label: "Task board", href: `/w/${slug}/board` },
+      { id: "nav-activity", group: "Views", label: "Mentions & Saved", subtitle: "Unread mentions, threads, bookmarks, and reminders", href: `/w/${slug}/activity` },
+      { id: "nav-saved", group: "Views", label: "Saved items", subtitle: "Bookmarked messages and docs", href: `/w/${slug}/activity?tab=saved` },
+      { id: "nav-threads", group: "Views", label: "Unread threads", subtitle: "Recent replies across channels", href: `/w/${slug}/activity?tab=threads` },
+      { id: "nav-board", group: "Views", label: "Board", href: `/w/${slug}/board` },
       { id: "nav-inbox", group: "Views", label: "Inbox", href: `/w/${slug}/inbox` },
-      { id: "nav-docs", group: "Views", label: "Documents", href: `/w/${slug}/docs` },
-      { id: "nav-audit", group: "Views", label: "Activity log", href: `/w/${slug}/audit` },
+      { id: "nav-docs", group: "Views", label: "Docs", href: `/w/${slug}/docs` },
+      { id: "nav-audit", group: "Views", label: "Activity", href: `/w/${slug}/audit` },
       { id: "nav-members", group: "Views", label: "Members", subtitle: "Directory, roles, and export", href: `/w/${slug}/settings/members` },
+      { id: "nav-security", group: "Views", label: "Security", subtitle: "2FA, invites, webhooks, bot tokens, sessions", href: `/w/${slug}/settings/security` },
     ];
     if (isAdmin) {
       navItems.push({
         id: "nav-settings-ai",
         group: "Views",
-        label: "AI settings",
+        label: "AI Settings",
         subtitle: "Provider key and usage",
         href: `/w/${slug}/settings/ai`,
       });
@@ -156,7 +164,7 @@ export function CommandPalette({
       badge: hit.kind === "MESSAGE" ? "CHAT" : hit.kind.replaceAll("_", " "),
       href:
         hit.kind === "MESSAGE" && hit.channelSlug
-          ? `/w/${slug}/channels/${hit.channelSlug}`
+          ? `/w/${slug}/channels/${hit.channelSlug}${hit.messageId ? `?msg=${encodeURIComponent(hit.messageId)}` : ""}`
           : `/w/${slug}/docs`,
     }));
 
@@ -200,7 +208,7 @@ export function CommandPalette({
               if (event.target === event.currentTarget) setOpen(false);
             }}
           >
-          <div className="palette-card">
+          <div ref={paletteCardRef} className="palette-card">
             <div className="palette-input-wrap">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "var(--muted)", flexShrink: 0 }}>
                 <circle cx="11" cy="11" r="7" />
@@ -237,7 +245,7 @@ export function CommandPalette({
               <kbd>Esc</kbd>
             </div>
             <div style={{ padding: "6px 18px", borderBottom: "1px solid var(--glass-border-subtle)", color: "var(--muted)", fontSize: 11.5 }}>
-              Filters: <code className="inline-kbd">in:#general</code> <code className="inline-kbd">from:alex</code> <code className="inline-kbd">kind:message</code> <code className="inline-kbd">kind:doc</code>
+              Filters: <code className="inline-kbd">in:#general</code> <code className="inline-kbd">from:alex</code> <code className="inline-kbd">kind:message</code> <code className="inline-kbd">kind:doc</code> <code className="inline-kbd">kind:saved</code>
             </div>
 
             <div className="palette-results" role="listbox">

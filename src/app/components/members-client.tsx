@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/app/components/toast-provider";
 
 export type WorkspaceMemberRow = {
   id: string;
@@ -26,6 +27,7 @@ export function MembersClient({
   initialMembers: WorkspaceMemberRow[];
 }) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const [members, setMembers] = useState<WorkspaceMemberRow[]>(initialMembers);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -68,6 +70,7 @@ export function MembersClient({
       setPassword("");
       setRole("MEMBER");
       setMessage(`Added ${data.member.displayName} to the workspace.`);
+      pushToast(`Added ${data.member.displayName}.`, "success");
       router.refresh();
     } catch {
       setError("Network error while adding member.");
@@ -96,6 +99,7 @@ export function MembersClient({
         current.map((m) => (m.userId === userId ? { ...m, role: nextRole } : m)),
       );
       setMessage("Updated member role.");
+      pushToast(`Updated role to ${nextRole.toLowerCase()}.`, "success");
       router.refresh();
     } catch {
       setError("Network error while updating member role.");
@@ -120,6 +124,7 @@ export function MembersClient({
       }
       setMembers((current) => current.filter((m) => m.userId !== member.userId));
       setMessage(`Removed ${member.displayName}.`);
+      pushToast(`Removed ${member.displayName}.`, "info");
       router.refresh();
     } catch {
       setError("Network error while removing member.");
@@ -144,7 +149,7 @@ export function MembersClient({
       <section className="panel glass-card-strong" aria-label="Workspace members">
         <div className="panel-head">
           <h2>Team directory</h2>
-          <span className="tabular">{members.length} members</span>
+          <span className="tabular">{members.length} member{members.length === 1 ? "" : "s"}</span>
         </div>
         <table className="audit-table">
           <thead>
@@ -317,7 +322,7 @@ export function MembersClient({
             <div>
               <h2 className="section-title">Workspace export</h2>
               <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13, lineHeight: 1.55 }}>
-                Download a full JSON archive of channels, messages, reactions, tasks, documents, proposals, and activity logs. Every export is recorded in the activity log.
+                Download a full JSON archive of channels, messages, reactions, tasks, documents, proposals, and activity events. Every export is recorded in the activity feed.
               </p>
             </div>
             <a

@@ -1,3 +1,6 @@
+import { redirect } from "next/navigation";
+import { AuditTableClient } from "@/app/components/audit-table-client";
+import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -5,7 +8,14 @@ type Props = { params: Promise<{ slug: string }> };
 
 export default async function AuditPage({ params }: Props) {
   const { slug } = await params;
-  const { workspace } = await requireWorkspace(slug);
+  let context: Awaited<ReturnType<typeof requireWorkspace>>;
+  try {
+    context = await requireWorkspace(slug);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) redirect("/login");
+    throw error;
+  }
+  const { workspace } = context;
   const [events, memberships] = await Promise.all([
     prisma.auditEvent.findMany({
       where: { workspaceId: workspace.id },
@@ -20,30 +30,29 @@ export default async function AuditPage({ params }: Props) {
   const memberNameById = new Map(
     memberships.map((m) => [m.user.id, m.user.displayName]),
   );
+
   return (
     <main className="workspace-pane">
       <div className="content">
         <div className="page-heading">
-          <div><p className="eyebrow">ACTIVITY</p><h1>Activity log</h1><p>Append-only list of actions in this workspace.</p></div>
+          <div>
+            <p className="eyebrow">HISTORY</p>
+            <h1>Activity</h1>
+            <p>Append-only list of actions in this workspace.</p>
+          </div>
         </div>
-        <section className="panel glass-card-strong">
-          {events.length === 0 ? <div className="empty-state">No activity has been recorded yet.</div> : <table className="audit-table">
-            <thead><tr><th>Activity</th><th>Actor</th><th>Request ID</th><th>Recorded</th></tr></thead>
-            <tbody>{events.map((event) => {
-              const actorName = event.actorId ? memberNameById.get(event.actorId) : null;
-              return (
-                <tr key={event.id}>
-                  <td style={{ textTransform: "capitalize" }}>{event.action.replaceAll("_", " ").toLowerCase()}</td>
-                  <td style={{ fontSize: 12, fontWeight: 600, color: "var(--accent-bright)" }}>
-                    {actorName ? `${actorName} (${event.actorType})` : event.actorType}
-                  </td>
-                  <td className="tabular" style={{ color: "var(--muted)", fontFamily: "var(--font-geist-mono), monospace", fontSize: 12 }}>{event.requestId}</td>
-                  <td className="tabular" style={{ color: "var(--muted)" }}>{event.createdAt.toLocaleString()}</td>
-                </tr>
-              );
-            })}</tbody>
-          </table>}
-        </section>
+        <AuditTableClient
+          events={events.map((event) => ({
+            id: event.id,
+            action: event.action,
+            actorType: event.actorType,
+            actorName: event.actorId ? (memberNameById.get(event.actorId) ?? null) : null,
+            requestId: event.requestId,
+            userAgent: event.userAgent,
+            ipHash: event.ipHash,
+            createdAt: event.createdAt.toISOString(),
+          }))}
+        />
       </div>
     </main>
   );

@@ -1,6 +1,7 @@
+import { notFound, redirect } from "next/navigation";
 import { WorkspaceRole } from "@prisma/client";
 import { BoardClient, type BoardTaskStatus } from "@/app/components/board-client";
-import { TaskCreateForm } from "@/app/components/task-create-form";
+import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -8,8 +9,18 @@ type Props = { params: Promise<{ slug: string }> };
 
 export default async function BoardPage({ params }: Props) {
   const { slug } = await params;
-  const { workspace, membership } = await requireWorkspace(slug);
+  let context: Awaited<ReturnType<typeof requireWorkspace>>;
+  try {
+    context = await requireWorkspace(slug);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) redirect("/login");
+    if (error instanceof HttpError && error.status === 404) notFound();
+    throw error;
+  }
+  const { workspace, membership } = context;
   const canEdit = membership.role !== WorkspaceRole.VIEWER;
+  const now = new Date();
+  const serverNowMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 
   const [tasks, memberships] = await Promise.all([
     prisma.task.findMany({
@@ -27,16 +38,11 @@ export default async function BoardPage({ params }: Props) {
   return (
     <main className="workspace-pane">
       <div className="content">
-        <div className="page-heading">
-          <div>
-            <p className="eyebrow">TASKS</p>
-            <h1>Task board</h1>
-            <p>Move tasks between stages, edit details, and link or unlink blockers.</p>
-          </div>
-        </div>
         <BoardClient
+          key={tasks.map((t) => `${t.id}:${t.version}`).join(",")}
           slug={slug}
           canEdit={canEdit}
+          serverNowMs={serverNowMs}
           members={memberships.map((m) => ({
             userId: m.user.id,
             displayName: m.user.displayName,
@@ -53,11 +59,6 @@ export default async function BoardPage({ params }: Props) {
             blockerIds: task.blockers.map((b) => b.blockerTaskId),
           }))}
         />
-        {canEdit && (
-          <div style={{ maxWidth: 620, marginTop: 8 }}>
-            <TaskCreateForm slug={slug} />
-          </div>
-        )}
       </div>
     </main>
   );

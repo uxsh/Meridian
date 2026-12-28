@@ -134,8 +134,21 @@ export const aiTestConnectionSchema = z
 export const channelCreateSchema = z.object({
   name: z.string().trim().min(2).max(64),
   description: z.string().trim().max(300).optional(),
+  topic: z.string().trim().max(240).optional(),
   isPrivate: z.boolean().optional(),
+  isAnnouncement: z.boolean().optional(),
+  readOnlyForViewers: z.boolean().optional(),
   memberIds: z.array(z.string().min(1)).max(50).optional(),
+});
+
+export const channelUpdateSchema = z.object({
+  topic: z.string().trim().max(240).optional(),
+  description: z.string().trim().max(300).optional(),
+  canvas: z.string().max(50_000).optional(),
+  isAnnouncement: z.boolean().optional(),
+  readOnlyForViewers: z.boolean().optional(),
+  retentionDays: z.number().int().min(1).max(3650).nullable().optional(),
+  archived: z.boolean().optional(),
 });
 
 export const directChannelSchema = z.object({
@@ -144,11 +157,14 @@ export const directChannelSchema = z.object({
 
 export const channelMemberSchema = z.object({
   userId: z.string().min(1),
+  isModerator: z.boolean().optional(),
 });
 
 export const messageCreateSchema = z.object({
   body: z.string().trim().min(1).max(8000),
   parentId: z.string().min(1).optional().nullable(),
+  deliverAt: z.string().datetime().optional().nullable(),
+  forwardedFromId: z.string().min(1).optional().nullable(),
 });
 
 export const messageUpdateSchema = z.object({
@@ -156,7 +172,25 @@ export const messageUpdateSchema = z.object({
 });
 
 export const reactionToggleSchema = z.object({
-  emoji: z.string().trim().min(1).max(16),
+  emoji: z.string().trim().min(1).max(64),
+});
+
+export const savedItemToggleSchema = z.object({
+  messageId: z.string().min(1).optional(),
+  documentId: z.string().min(1).optional(),
+  note: z.string().trim().max(400).optional(),
+});
+
+export const reminderCreateSchema = z.object({
+  text: z.string().trim().min(1).max(500),
+  dueAt: z.string().datetime(),
+  channelId: z.string().min(1).optional().nullable(),
+  messageId: z.string().min(1).optional().nullable(),
+});
+
+export const forwardMessageSchema = z.object({
+  targetChannelSlug: z.string().trim().min(1).max(80),
+  note: z.string().trim().max(2000).optional(),
 });
 
 export const proposalRejectSchema = z.object({
@@ -172,4 +206,37 @@ export const memberCreateSchema = z.object({
 
 export const memberUpdateSchema = z.object({
   role: z.nativeEnum(WorkspaceRole),
+});
+
+export const authTokenCreateSchema = z.object({
+  email: z.string().trim().email().max(254),
+  purpose: z.enum(["INVITE", "PASSWORD_RESET"]),
+  role: z.nativeEnum(WorkspaceRole).optional(),
+  expiresInHours: z.number().int().min(1).max(168).optional(),
+});
+
+export const authTokenConsumeSchema = z.object({
+  token: z.string().trim().min(16).max(200),
+  displayName: z.string().trim().min(2).max(80).optional(),
+  password: z.string().min(8).max(200),
+});
+
+export const totpVerifySchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, "Enter a 6-digit authenticator code"),
+});
+
+export const webhookCreateSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  url: z.string().trim().url().max(500),
+  events: z.array(z.string().min(1).max(64)).min(1).max(10),
+});
+
+export const botTokenCreateSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  scopes: z.array(z.string().min(1).max(64)).min(1).max(10),
+});
+
+export const workspaceGovernanceSchema = z.object({
+  retentionDays: z.number().int().min(1).max(3650).nullable().optional(),
+  defaultReadOnlyForViewers: z.boolean().optional(),
 });

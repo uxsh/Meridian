@@ -1,5 +1,7 @@
+import { notFound, redirect } from "next/navigation";
 import { WorkspaceRole } from "@prisma/client";
 import { MembersClient } from "@/app/components/members-client";
+import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { listOnlineUserIds, touchPresence } from "@/lib/presence";
 import { requireWorkspace } from "@/lib/tenant";
@@ -8,7 +10,15 @@ type Props = { params: Promise<{ slug: string }> };
 
 export default async function MembersPage({ params }: Props) {
   const { slug } = await params;
-  const { user, workspace, membership } = await requireWorkspace(slug);
+  let context: Awaited<ReturnType<typeof requireWorkspace>>;
+  try {
+    context = await requireWorkspace(slug);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) redirect("/login");
+    if (error instanceof HttpError && error.status === 404) notFound();
+    throw error;
+  }
+  const { user, workspace, membership } = context;
   const isAdmin = membership.role === WorkspaceRole.ADMIN;
 
   await touchPresence(workspace.id, user.id);
@@ -36,7 +46,7 @@ export default async function MembersPage({ params }: Props) {
             <p className="eyebrow">TEAM</p>
             <h1>Members</h1>
             <p>
-              See who is online, manage roles, add teammates locally, or export workspace records.
+              See who is online, manage roles, add teammates, or export workspace records.
             </p>
           </div>
         </div>

@@ -7,14 +7,21 @@ const buckets = new Map<string, Bucket>();
 const globalForRateLimit = globalThis as typeof globalThis & {
   meridianRateLimitRedis?: IORedis | null;
   meridianRateLimitRedisUrl?: string;
+  meridianRateLimitRetryAfter?: number;
 };
+
+const RATE_LIMIT_RETRY_COOLDOWN_MS = 30_000;
 
 function getRedisClient(): IORedis | null {
   const redisUrl = process.env.REDIS_URL?.trim();
   if (!redisUrl) return null;
+  if ((globalForRateLimit.meridianRateLimitRetryAfter ?? 0) > Date.now()) {
+    return null;
+  }
   if (
     globalForRateLimit.meridianRateLimitRedis &&
-    globalForRateLimit.meridianRateLimitRedisUrl === redisUrl
+    globalForRateLimit.meridianRateLimitRedisUrl === redisUrl &&
+    globalForRateLimit.meridianRateLimitRedis.status !== "end"
   ) {
     return globalForRateLimit.meridianRateLimitRedis;
   }
@@ -22,9 +29,11 @@ function getRedisClient(): IORedis | null {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     lazyConnect: true,
+    retryStrategy: () => null,
   });
   client.on("error", () => {
-    // Handled by try/catch fallback in checkWorkspaceLimitAsync.
+    globalForRateLimit.meridianRateLimitRetryAfter =
+      Date.now() + RATE_LIMIT_RETRY_COOLDOWN_MS;
   });
   globalForRateLimit.meridianRateLimitRedis = client;
   globalForRateLimit.meridianRateLimitRedisUrl = redisUrl;

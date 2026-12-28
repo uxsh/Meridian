@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/app/components/toast-provider";
 
 export function InboxActions({
   slug,
@@ -14,6 +15,8 @@ export function InboxActions({
   payload: unknown;
 }) {
   const router = useRouter();
+  const { pushToast } = useToast();
+  const [showJson, setShowJson] = useState(false);
   const [edited, setEdited] = useState(JSON.stringify(payload, null, 2));
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -29,6 +32,7 @@ export function InboxActions({
       } catch {
         setIsError(true);
         setStatus("Proposal JSON is invalid.");
+        pushToast("Proposal JSON is invalid.", "error");
         return;
       }
     }
@@ -47,14 +51,18 @@ export function InboxActions({
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
         setIsError(true);
-        setStatus(body.error ?? "Could not approve. Check the proposal and try again.");
+        const msg = body.error ?? "Could not approve. Check the proposal and try again.";
+        setStatus(msg);
+        pushToast(msg, "error");
         return;
       }
       setStatus("Proposal approved.");
+      pushToast("Proposal approved.", "success");
       router.refresh();
     } catch {
       setIsError(true);
       setStatus("Network error while approving proposal.");
+      pushToast("Network error while approving proposal.", "error");
     } finally {
       setBusy(false);
     }
@@ -78,16 +86,20 @@ export function InboxActions({
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
         setIsError(true);
-        setStatus(body.error ?? "Could not reject proposal.");
+        const msg = body.error ?? "Could not reject proposal.";
+        setStatus(msg);
+        pushToast(msg, "error");
         return;
       }
       setRejectOpen(false);
       setRejectReason("");
       setStatus("Proposal rejected.");
+      pushToast("Proposal rejected.", "info");
       router.refresh();
     } catch {
       setIsError(true);
       setStatus("Network error while rejecting proposal.");
+      pushToast("Network error while rejecting proposal.", "error");
     } finally {
       setBusy(false);
     }
@@ -95,8 +107,7 @@ export function InboxActions({
 
   return (
     <div className="stack" style={{ width: "min(100%, 420px)", gap: 10 }}>
-      <details>
-        <summary className="small-button">Review proposal payload</summary>
+      {showJson && (
         <textarea
           aria-label="Editable proposal payload"
           value={edited}
@@ -104,17 +115,16 @@ export function InboxActions({
           rows={8}
           style={{
             width: "100%",
-            marginTop: 7,
-            border: "1px solid var(--glass-border-subtle)",
+            border: "1px solid var(--glass-tier3-border)",
             borderRadius: 11,
-            background: "var(--glass-input-bg)",
+            background: "var(--glass-tier3-bg)",
             color: "var(--ink)",
             padding: 10,
             fontFamily: "var(--font-geist-mono), monospace",
             fontSize: 12,
           }}
         />
-      </details>
+      )}
 
       {rejectOpen && (
         <div
@@ -124,7 +134,7 @@ export function InboxActions({
             padding: 10,
             border: "1px solid color-mix(in srgb, var(--danger) 40%, transparent)",
             borderRadius: 12,
-            background: "color-mix(in srgb, var(--glass-surface-strong) 88%, transparent)",
+            background: "var(--glass-tier3-bg)",
           }}
         >
           <input
@@ -136,7 +146,7 @@ export function InboxActions({
             aria-label="Rejection reason"
             style={{
               width: "100%",
-              border: "1px solid var(--glass-border-subtle)",
+              border: "1px solid var(--glass-tier3-border)",
               borderRadius: 9,
               background: "var(--glass-input-bg)",
               color: "var(--ink)",
@@ -146,10 +156,9 @@ export function InboxActions({
           />
           <div className="inbox-actions">
             <button
-              className="small-button"
+              className="small-button reject"
               type="button"
               disabled={busy}
-              style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
               onClick={() => void reject()}
             >
               Confirm reject
@@ -170,28 +179,38 @@ export function InboxActions({
         <button
           className="small-button"
           type="button"
+          aria-expanded={showJson}
+          onClick={() => setShowJson((prev) => !prev)}
+        >
+          {showJson ? "Hide JSON" : "Edit JSON"}
+        </button>
+        <button
+          className="small-button reject"
+          type="button"
           disabled={busy}
-          style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
           onClick={() => setRejectOpen((open) => !open)}
         >
           Reject
         </button>
-        <button
-          className="small-button"
-          type="button"
-          disabled={busy}
-          onClick={() => void approve(true)}
-        >
-          Edit &amp; approve
-        </button>
-        <button
-          className="small-button approve"
-          type="button"
-          disabled={busy}
-          onClick={() => void approve(false)}
-        >
-          Approve
-        </button>
+        {showJson ? (
+          <button
+            className="small-button approve"
+            type="button"
+            disabled={busy}
+            onClick={() => void approve(true)}
+          >
+            Save &amp; approve
+          </button>
+        ) : (
+          <button
+            className="small-button approve"
+            type="button"
+            disabled={busy}
+            onClick={() => void approve(false)}
+          >
+            Approve
+          </button>
+        )}
       </div>
       {status && (
         <span
@@ -207,6 +226,7 @@ export function InboxActions({
 
 export function ProposalComposer({ slug }: { slug: string }) {
   const router = useRouter();
+  const { pushToast } = useToast();
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -233,18 +253,23 @@ export function ProposalComposer({ slug }: { slug: string }) {
       };
       if (!response.ok) {
         setIsError(true);
-        setStatus(data.error ?? "Could not create a proposal.");
+        const msg = data.error ?? "Could not create a proposal.";
+        setStatus(msg);
+        pushToast(msg, "error");
         return;
       }
       setPrompt("");
       const engineLabel = data.proposal?.engineUsed
         ? ` via ${data.proposal.engineUsed}`
         : "";
-      setStatus(`Proposal is ready for review${engineLabel}.`);
+      const msg = `Proposal is ready for review${engineLabel}.`;
+      setStatus(msg);
+      pushToast(msg, "success");
       router.refresh();
     } catch {
       setIsError(true);
       setStatus("Network error while creating proposal.");
+      pushToast("Network error while creating proposal.", "error");
     } finally {
       setBusy(false);
     }

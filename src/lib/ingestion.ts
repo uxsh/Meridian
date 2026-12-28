@@ -111,28 +111,86 @@ export async function searchWorkspace(
   query: string,
   limit = 12,
 ) {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 12);
+  const cleanQuery = query.trim();
+  const terms = cleanQuery.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 12);
   if (terms.length === 0) return [];
+  const take = Math.min(Math.max(limit, 1), 50);
+
+  // Use PostgreSQL tsvector + ts_rank + ts_headline when connected to Postgres.
+  const { isDemoMode } = await import("@/lib/demo-mode");
+  if (!isDemoMode() && typeof prisma.$queryRaw === "function") {
+    try {
+      const rows = await prisma.$queryRaw<
+        Array<{
+          chunkId: string;
+          documentId: string;
+          title: string;
+          kind: DocumentKind;
+          quote: string;
+          rank: number;
+        }>
+      >`
+        SELECT
+          c.id AS "chunkId",
+          d.id AS "documentId",
+          d.title AS "title",
+          d.kind AS "kind",
+          ts_headline('english', c.content, websearch_to_tsquery('english', ${cleanQuery}), 'MaxFragments=1,MaxWords=38,MinWords=12') AS "quote",
+          ts_rank(c."searchVector", websearch_to_tsquery('english', ${cleanQuery})) AS "rank"
+        FROM "DocumentChunk" c
+        INNER JOIN "WorkspaceDocument" d ON d.id = c."documentId"
+        WHERE d."workspaceId" = ${workspaceId}
+          AND c."searchVector" @@ websearch_to_tsquery('english', ${cleanQuery})
+        ORDER BY "rank" DESC
+        LIMIT ${take}
+      `;
+      if (rows.length > 0) {
+        return rows.map((row) => ({
+          chunkId: row.chunkId,
+          documentId: row.documentId,
+          title: row.title,
+          kind: row.kind,
+          quote: row.quote.slice(0, 320),
+          score: Number(row.rank),
+        }));
+      }
+    } catch {
+      // Fall through cleanly to ranked/fuzzy matching if migration hasn't added searchVector yet.
+    }
+  }
+
+  const { rankTextRelevance } = await import("@/lib/mentions");
   const chunks = await prisma.documentChunk.findMany({
     where: {
       document: { workspaceId },
-      OR: terms.map((term) => ({ searchText: { contains: term } })),
     },
     include: {
       document: {
         select: { id: true, title: true, workspaceId: true, kind: true },
       },
     },
-    take: Math.min(Math.max(limit, 1), 50),
+    take: 250,
   });
+
   return chunks
     .filter((chunk) => chunk.document.workspaceId === workspaceId)
     .map((chunk) => ({
+      chunk,
+      score: Math.max(
+        rankTextRelevance(chunk.content, cleanQuery),
+        rankTextRelevance(chunk.document.title, cleanQuery) * 1.15,
+      ),
+    }))
+    .filter((item) => item.score >= 0.28)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, take)
+    .map(({ chunk, score }) => ({
       chunkId: chunk.id,
       documentId: chunk.document.id,
       title: chunk.document.title,
       kind: chunk.document.kind,
       quote: chunk.content.slice(0, 320),
+      score: Number(score.toFixed(3)),
     }));
 }
 
