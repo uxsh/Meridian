@@ -1,47 +1,38 @@
 # Meridian
 
-**Meridian** is a self-hosted, open-source team workspace that combines real-time messaging, dependency-aware task tracking, and human-in-the-loop AI workflows in a single application. Built with Next.js, PostgreSQL, Prisma, and optional Redis/BullMQ workers, Meridian lets teams bring their own AI keys (BYOK) while keeping full control over their data.
+**AI-powered team workspace, knowledge base, and real-time collaboration platform.**
+
+Meridian combines Slack-style channels, collaborative documents, semantic & full-text search, and multi-provider AI workflows into a single self-hostable application.
 
 ---
 
 ## Features
 
-### Channels, Threads & Direct Messages
-* **Public, Private & DM Channels:** Full support for public channels, `ChannelMember`-backed private channels, and direct/group message threads (`isDirect`).
-* **Real-Time Updates:** Live Server-Sent Events (SSE) with `Last-Event-ID` catch-up, presence heartbeats, and per-channel unread counts/read states.
-* **Rich Messaging:** Threaded replies, message editing and deletion (for authors and admins), pinning, emoji reactions, and unlimited PostgreSQL message history.
+### Real-Time Collaboration
+- **Channels & Direct Messages** — Organize conversations in public/private channels, DMs, mentions, saved items, and threaded replies.
+- **Scheduled Delivery** — Schedule messages for future delivery (`deliverAt`) with background processing.
+- **Presence & Typing Indicators** — Low-latency WebSocket updates backed by Redis pub/sub.
+- **Rich Search** — Combined PostgreSQL full-text search (`tsvector` + GIN indexes, optional `pg_trgm` fuzzy matching) with filter operators: `in:#channel`, `from:user`, `kind:doc|message|saved`.
 
-### Dependency-Aware Task Board
-* **Kanban Workflow:** Organize work across `TODO`, `IN_PROGRESS`, `BLOCKED`, and `DONE` columns.
-* **Safety & Concurrency:** Optimistic concurrency control (`version` checks with `409` conflict handling) and duplicate-title checks.
-* **Dependency Graph:** Cycle-checked blocker dependencies that automatically propagate risk states, plus inline assignee and due-date editing.
-
-### Proposal Inbox (Human-in-the-Loop AI)
-* **Safe AI Actions:** Thread summarization and draft task proposals (triggered directly from channel threads) land as `PENDING` items in the Proposal Inbox instead of mutating workspace data directly.
-* **Review Workflow:** Approve, edit-and-approve, or reject proposals with idempotency keys and atomic transactions.
-
-### Documents, Uploads & Search
-* **File & Text Ingestion:** Upload files up to 5 MB (`.txt`, `.md`, `.csv`, `.json`, `.log`, `.pdf`, `.png`, `.jpg`, `.webp` with magic-byte validation) or paste raw text.
-* **Deduplication & Storage:** SHA-256 deduplication, chunking, preview, and download support.
-* **Filtered Search:** Search across messages and documents with operators including `in:#channel`, `from:user`, and `kind:doc|message`.
-
-### BYOK AI & Usage Tracking
-* **Multi-Provider Support:** Per-workspace configuration for **Gemini**, **OpenAI**, **Anthropic**, **Ollama**, and **Pollinations**.
-* **Encrypted at Rest:** API keys are vaulted using AES-256-GCM (`ENCRYPTION_KEY`), with built-in connection testing, SSRF/private-IP guards for Ollama URLs, and per-workspace token usage logging.
+### AI & Knowledge Base
+- **Multi-Provider Support** — Bring your own keys (BYOK) for OpenAI, Anthropic, Gemini, Pollinations, or connect to local **Ollama** instances.
+- **Document RAG** — Upload and chunk workspace documents with full-text and semantic retrieval.
+- **Encrypted Secret Storage** — API keys, 2FA secrets, and webhook signing secrets are encrypted at rest.
 
 ### Administration & Operations
-* **Role-Based Access Control (RBAC):** Workspace `ADMIN`, `MEMBER`, and `VIEWER` roles with local member creation and role management.
-* **Productivity & Portability:** Command palette (`⌘K`), full JSON workspace export, and an in-memory demo mode for instant evaluation.
+- **Authentication & Security** — Session-based auth, TOTP **Two-Factor Authentication (2FA)**, and **invite links / auth tokens** (`redeem-token`).
+- **Integrations** — Outbound **webhooks** and **bot tokens** for automating workflows.
+- **Exports** — Export workspace data in **CSV** and **Markdown** formats.
+- **Governance** — Role-based access controls and audit-ready workspace settings.
 
 ---
 
-## Architecture & Tech Stack
+## Tech Stack
 
-* **Framework:** Next.js (App Router), TypeScript, Tailwind CSS
-* **Database:** PostgreSQL with Prisma ORM
-* **Realtime:** Server-Sent Events (SSE) with Redis pub/sub support (falls back to in-process memory for single-node setups)
-* **Background Jobs:** Optional BullMQ worker + Redis via Docker Compose
-* **Security:** `bcryptjs` password hashing, AES-256-GCM secret encryption, Zod request validation, tenant-scoped (`workspaceId`) queries, and atomic Prisma transactions
+- **Frontend / Backend:** Next.js (App Router), TypeScript
+- **Database:** PostgreSQL with Prisma ORM (`tsvector` + GIN full-text search, optional `pg_trgm`)
+- **Realtime & Caching:** Redis (required by `docker-compose.yml` healthchecks; background `worker` runs under the `worker` profile)
+- **Containerization:** Docker & Docker Compose
 
 ---
 
@@ -49,49 +40,48 @@
 
 ### Option 1: Docker Compose (Recommended)
 
-1. **Clone the repository:**
+1. **Clone the repository**
    ```bash
-   git clone https://github.com/uxsh/meridian.git
+   git clone https://github.com/your-org/meridian.git
    cd meridian
    ```
 
-2. **Configure environment variables:**
+2. **Configure environment variables**
    ```bash
    cp .env.example .env
    ```
-   Generate a secure 32-byte encryption key for `ENCRYPTION_KEY`:
+   Set at least `SESSION_SECRET` (and `ENCRYPTION_KEY` if you plan to store BYOK keys, 2FA secrets, or webhook secrets).
+
+3. **Start the stack**
    ```bash
-   openssl rand -hex 32
+   docker compose up -d --build
+   ```
+   > **Note:** Database migrations run automatically via the dedicated `migrate` service before `app` starts (`service_completed_successfully`). You do **not** need to run `prisma migrate deploy` manually inside the `app` container.
+
+4. **(Optional) Start the background worker**
+   ```bash
+   docker compose --profile worker up -d
    ```
 
-3. **Start the stack:**
-   ```bash
-   docker compose up -d
-   ```
-   This starts the Meridian web app, PostgreSQL, and optionally Redis + the BullMQ worker.
-
-4. **Run database migrations:**
-   ```bash
-   docker compose exec app npx prisma migrate deploy
-   ```
-
-5. Open `http://localhost:3000` in your browser.
+5. **Open Meridian**
+   Navigate to [http://localhost:3000](http://localhost:3000).
 
 ### Option 2: Local Development
 
-1. **Install dependencies:**
+1. **Install dependencies**
    ```bash
    npm install
    ```
 
-2. **Set up your `.env` file** (see Environment Variables below).
+2. **Start PostgreSQL and Redis** (locally or via Docker) and configure `.env`.
 
-3. **Initialize the database:**
+3. **Run migrations and seed the database**
    ```bash
    npx prisma migrate dev
+   npm run db:seed
    ```
 
-4. **Start the development server:**
+4. **Start the dev server**
    ```bash
    npm run dev
    ```
@@ -100,36 +90,39 @@
 
 ## Environment Variables
 
-| Variable | Required | Description |
-| :--- | :---: | :--- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string (`postgresql://...`). |
-| `ENCRYPTION_KEY` | Yes | 32-byte hex key used for AES-256-GCM encryption of BYOK AI provider keys. |
-| `REDIS_URL` | No | Redis connection string for multi-node SSE pub/sub and BullMQ background jobs. |
-| `STREAM_MAX_LIFETIME_MS` | No | Maximum SSE stream lifetime before reconnect (defaults to `55000` ms). |
-| `DEMO_MODE` | No | Set to `true` to run with an in-memory demo dataset. |
-
----
-
-## Security & Data Model
-
-* **Tenant Isolation:** Every database mutation and read is scoped to the authenticated user's `workspaceId`.
-* **Safe AI Execution:** AI agents cannot directly alter tasks or channels; all generated actions require explicit human review in the Proposal Inbox.
-* **Upload Validation:** Uploaded files are validated by magic bytes, capped at 5 MB, and deduplicated via SHA-256.
-* **Key Protection:** Workspace AI keys are never returned to the client after saving and are encrypted at rest with AES-256-GCM.
+| Variable | Required | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection string. |
+| `REDIS_URL` | Yes* | — | Redis connection string. (*Required when using `docker-compose.yml`.) |
+| `SESSION_SECRET` | Yes | — | Secret used to sign session cookies. `docker-compose.yml` will fail to boot without it. |
+| `ENCRYPTION_KEY` | Conditional | `""` | Required to encrypt/decrypt BYOK API keys, 2FA secrets, and webhook secrets. Optional for booting the container via Compose. |
+| `COOKIE_SECURE` | No | `true` (prod) | Set to `false` only for local HTTP development if cookies are not persisting. |
+| `ALLOW_PRIVATE_OLLAMA_URLS` | No | `false` | Allow connecting to Ollama instances on private/local network ranges. |
+| `GEMINI_API_KEY` | No | — | Default server-side Google Gemini API key (optional if using BYOK). |
+| `GEMINI_MODEL` | No | — | Default Gemini model identifier. |
+| `POLLINATIONS_ENABLED` | No | `false` | Enable Pollinations AI provider integration. |
+| `POLLINATIONS_MODEL` | No | — | Default Pollinations model identifier. |
 
 ---
 
 ## Roadmap
 
-Key milestones toward Slack Pro / Business+ parity:
+### Already Implemented
+- [x] Full-text search via PostgreSQL `tsvector` + GIN indexes (with optional `pg_trgm`)
+- [x] Outbound webhooks and bot tokens
+- [x] Scheduled message delivery (`deliverAt`)
+- [x] Mentions, saved items (`kind:saved`), and threaded conversations
+- [x] TOTP Two-Factor Authentication (2FA) and invite/auth tokens
+- [x] CSV and Markdown workspace exports
 
-1. **Object Storage & Text Extraction:** Move binary file storage from PostgreSQL (`fileData`) to S3/MinIO (with local disk fallback) and extract PDF/text chunks automatically on upload.
-2. **Full-Text Search:** Upgrade `ILIKE` substring matching to PostgreSQL `tsvector` + GIN indexes with ranking and snippets.
-3. **Enterprise Auth & Governance:** Add OIDC/SAML SSO, SCIM provisioning, MFA, invite links, and per-channel posting/retention policies.
-4. **Integrations & Messaging UX:** Add signed incoming/outgoing webhooks, bot tokens, scheduled sends, and unified mentions/saved/threads views.
+### Upcoming
+- [ ] Expanded AI agent workflows and tool integrations
+- [ ] Enhanced admin analytics and usage dashboards
+- [ ] Additional third-party SSO / OIDC providers
+- [ ] Mobile-optimized PWA notifications
 
 ---
 
 ## License
 
-MIT © Shubham Singh
+MIT — Copyright (c) 2026 Meridian Contributors. See [LICENSE](./LICENSE) for details.
