@@ -1552,7 +1552,33 @@ function makeDelegate(table: keyof SandboxStore) {
       const store = getStore();
       const idx = store[table].findIndex((r) => matchWhere(table, r, args.where, store));
       if (idx === -1) throw new Error(`Record not found in ${table}`);
-      store[table][idx] = applyDataPatch(store[table][idx], args.data);
+      const data = { ...args.data };
+      const nestedChunks =
+        table === "workspaceDocuments" &&
+        data.chunks &&
+        typeof data.chunks === "object" &&
+        "create" in (data.chunks as Row)
+          ? ((data.chunks as { create: Row[] }).create ?? [])
+          : null;
+      if (nestedChunks) delete data.chunks;
+      store[table][idx] = applyDataPatch(store[table][idx], data);
+      if (nestedChunks) {
+        const docId = store[table][idx].id;
+        for (const chunk of nestedChunks) {
+          store.documentChunks.push({
+            id: randomUUID(),
+            documentId: docId,
+            sectionTitle: null,
+            headingPath: [],
+            parentChunkId: null,
+            tokenCount: 0,
+            embedding: null,
+            embeddingModel: null,
+            embeddingDims: null,
+            ...chunk,
+          });
+        }
+      }
       return projectRow(table, store[table][idx], args, store);
     },
     async updateMany(args: { where?: Row; data: Row }) {

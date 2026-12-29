@@ -262,7 +262,7 @@ export function buildFallbackPayload(input: GenerateProposalInput): ProposalPayl
     return {
       type: "MULTI_STEP_PLAN",
       title: cleanTitle,
-      summary: "Multi-step review plan generated in deterministic fallback mode.",
+      summary: "Backup multi-step plan created from your request while the AI service was unavailable.",
       steps: [
         {
           id: "step-1",
@@ -278,15 +278,15 @@ export function buildFallbackPayload(input: GenerateProposalInput): ProposalPayl
           title: `Status update · ${cleanTitle.slice(0, 80)}`,
           sectionTitle: "Proposed Action Plan",
           content: citations.length
-            ? `Grounded context:\n${citations.map((c) => `- ${c.quote}`).join("\n")}`
-            : "No matching knowledge base excerpts found; review manually before publishing.",
+            ? `Supporting notes:\n${citations.map((c) => `- ${c.quote}`).join("\n")}`
+            : "No matching context found in workspace notes. Review manually before sharing.",
         },
       ],
       citations,
       rationale:
         citations.length > 0
-          ? "Deterministic multi-step plan grounded in retrieved workspace excerpts. Review each step before approval."
-          : "No verified context excerpts matched this request; review and confirm scope manually before approval.",
+          ? "Backup plan based on matching workspace notes. Review each step before approving."
+          : "No matching context found for this request. Confirm the details manually before approving.",
       idempotencyKey: input.idempotencyKey,
     };
   }
@@ -298,8 +298,8 @@ export function buildFallbackPayload(input: GenerateProposalInput): ProposalPayl
     citations,
     rationale:
       citations.length > 0
-        ? "Deterministic fallback proposal grounded in retrieved workspace citations. Confirm scope before approval."
-        : "Deterministic fallback proposal. No matching context was retrieved; verify details manually before approval.",
+        ? "Backup draft based on matching workspace notes. Confirm the details before approving."
+        : "No matching context found in workspace notes. Confirm the details manually before approving.",
     idempotencyKey: input.idempotencyKey,
   };
 }
@@ -345,9 +345,9 @@ export function buildFallbackSummary(messages: ThreadMessageInput[]): string {
     .replace(/\s+/g, " ")
     .slice(0, 140);
   if (messages.length === 1) {
-    return `Single message from ${participants[0]}: "${firstSnippet}". (Deterministic summary — configure an AI provider in Settings → AI for deeper synthesis.)`;
+    return `Single message from ${participants[0]}: "${firstSnippet}". (Quick summary — connect an AI provider in Settings → AI for deeper synthesis.)`;
   }
-  return `Thread with ${messages.length} messages (${participants.join(", ")}). Started with: "${firstSnippet}". Latest update: "${lastSnippet}". (Deterministic summary — configure an AI provider in Settings → AI for deeper synthesis.)`;
+  return `Thread with ${messages.length} messages (${participants.join(", ")}). Started with: "${firstSnippet}". Latest update: "${lastSnippet}". (Quick summary — connect an AI provider in Settings → AI for deeper synthesis.)`;
 }
 
 export function stripJsonCodeFence(text: string): string {

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CommandPalette } from "@/app/components/command-palette";
 import { DemoBanner } from "@/app/components/demo-banner";
-import { WaveBackdrop } from "@/app/components/wave-backdrop";
 import { WorkspaceBreadcrumbLabel } from "@/app/components/workspace-breadcrumb-label";
 import { MobileWorkspaceDrawer, WorkspaceRail } from "@/app/components/workspace-nav";
 import { accessibleChannelsWhere } from "@/lib/channel-access";
@@ -102,11 +101,8 @@ export default async function WorkspaceLayout({ children, params }: Props) {
     };
   });
 
-  const userInitial = context.user.displayName.slice(0, 1).toUpperCase();
-
   return (
-    <div className="workspace-frame wave-stage">
-      <WaveBackdrop />
+    <div className="workspace-frame">
       <div className="workspace">
         <WorkspaceRail
           slug={slug}
@@ -134,17 +130,15 @@ export default async function WorkspaceLayout({ children, params }: Props) {
                 onlineUserIds={onlineUserIds}
               />
               <span className="breadcrumb">
-                <svg className="breadcrumb-home-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z" />
-                </svg>
+                <strong className="breadcrumb-root">{context.workspace.name}</strong>
                 <span className="breadcrumb-sep" aria-hidden="true">/</span>
-                <strong>{context.workspace.name}</strong>
-                <span className="breadcrumb-tail" aria-hidden="true">/</span>
                 <WorkspaceBreadcrumbLabel slug={slug} />
               </span>
             </div>
-            <div className="topbar-actions">
+            <div className="topbar-center">
               <CommandPalette slug={slug} isAdmin={isAdmin} channels={channels} />
+            </div>
+            <div className="topbar-actions">
               <Link href={`/w/${slug}/settings/members`} className="topbar-members tabular" title="View workspace members">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -152,11 +146,8 @@ export default async function WorkspaceLayout({ children, params }: Props) {
                   <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
                   <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                 </svg>
-                {memberCount} {memberCount === 1 ? "member" : "members"}
+                <span>{memberCount}</span>
               </Link>
-              <span className="avatar" title={context.user.displayName} aria-hidden="true">
-                {userInitial}
-              </span>
             </div>
           </header>
           {demoMode && <DemoBanner />}

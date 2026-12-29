@@ -39,9 +39,8 @@ export default async function AuditPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">HISTORY</p>
             <h1>Activity</h1>
-            <p>Append-only list of actions in this workspace.</p>
+            <p>Recent history of changes and actions in this workspace.</p>
           </div>
         </div>
         <AuditTableClient

@@ -43,7 +43,6 @@ export default async function MembersPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">TEAM</p>
             <h1>Members</h1>
             <p>
               See who is online, manage roles, add teammates, or export workspace records.

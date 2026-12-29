@@ -23,11 +23,10 @@ export default async function SecuritySettingsPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">GOVERNANCE</p>
             <h1>Security</h1>
             <p>
               {isAdmin
-                ? "Manage two-factor authentication, retention policies, invite links, webhooks, bot tokens, and active sessions."
+                ? "Manage two-factor authentication, retention policies, invite links, webhooks, API tokens, and active sessions."
                 : "Configure two-factor authentication for your account."}
             </p>
           </div>

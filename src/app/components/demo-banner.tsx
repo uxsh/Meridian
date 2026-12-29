@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { useToast } from "@/app/components/toast-provider";
@@ -33,9 +32,6 @@ export function DemoBanner() {
   const [healthOpen, setHealthOpen] = useState(false);
   const [healthLoading, setHealthLoading] = useState(false);
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
-
-  const match = pathname.match(/^\/w\/([^/]+)/);
-  const currentSlug = match?.[1] ?? "meridian";
 
   async function inspectHealth() {
     if (healthOpen) {
@@ -92,7 +88,7 @@ export function DemoBanner() {
           ? `${prefix}${relative}`
           : `${prefix}overview`;
 
-      pushToast("Sandbox data reset to initial snapshot.", "success");
+      pushToast("Demo data reset.", "success");
       window.location.assign(target);
     } catch {
       setError("Could not reset demo data.");
@@ -104,50 +100,26 @@ export function DemoBanner() {
 
   return (
     <>
-      <div className="demo-strip" role="region" aria-label="Sandbox controls">
+      <div className="demo-strip" role="region" aria-label="Demo controls">
         <div className="demo-strip-meta">
           <span>
-            {error || "Sandbox mode — sample data stays in memory and BYOK keys are never persisted."}
+            {error || "Demo workspace — sample data resets when you leave or restart."}
           </span>
         </div>
         <div className="demo-strip-actions">
           <button
             type="button"
-            className="small-button"
-            onClick={() => window.dispatchEvent(new CustomEvent("meridian:open-palette"))}
-            style={{ padding: "4px 10px", fontSize: 11.5 }}
-          >
-            Search ⌘K
-          </button>
-          <Link
-            href={`/w/${currentSlug}/docs`}
-            className="small-button"
-            style={{ padding: "4px 10px", fontSize: 11.5 }}
-          >
-            Doc Studio
-          </Link>
-          <Link
-            href={`/w/${currentSlug}/inbox`}
-            className="small-button"
-            style={{ padding: "4px 10px", fontSize: 11.5 }}
-          >
-            Inbox Diffs
-          </Link>
-          <button
-            type="button"
-            className="small-button"
+            className="demo-strip-btn"
             aria-expanded={healthOpen}
             onClick={() => void inspectHealth()}
-            style={{ padding: "4px 10px", fontSize: 11.5 }}
           >
-            {healthOpen ? "Hide health" : "Readiness"}
+            {healthOpen ? "Hide status" : "Status"}
           </button>
           <button
             type="button"
-            className="small-button"
+            className="demo-strip-btn"
             onClick={() => void handleReset()}
             disabled={resetting}
-            style={{ padding: "4px 11px", fontSize: 11.5 }}
           >
             {resetting ? "Resetting…" : "Reset demo"}
           </button>
@@ -155,10 +127,10 @@ export function DemoBanner() {
       </div>
 
       {healthOpen && (
-        <div className="demo-health-panel" role="status" aria-label="Runtime readiness">
+        <div className="demo-health-panel" role="status" aria-label="Workspace status">
           <div className="demo-health-items">
             {healthLoading ? (
-              <span style={{ color: "var(--muted)" }}>Checking /api/health…</span>
+              <span style={{ color: "var(--muted)" }}>Checking status…</span>
             ) : (
               <>
                 <span className="demo-health-kv">
@@ -166,33 +138,21 @@ export function DemoBanner() {
                 </span>
                 {health?.mode && (
                   <span className="demo-health-kv">
-                    Mode: <strong>{health.mode}</strong>
+                    Mode: <strong>{health.mode === "sandbox" ? "Demo" : health.mode}</strong>
                   </span>
                 )}
                 {health?.database && (
                   <span className="demo-health-kv">
-                    Database: <strong>{health.database}</strong>
-                  </span>
-                )}
-                {health?.realtime && (
-                  <span className="demo-health-kv">
-                    Realtime: <strong>{health.realtime}</strong>
+                    Storage: <strong>{health.database}</strong>
                   </span>
                 )}
                 <span className="demo-health-kv">
-                  pgvector:{" "}
-                  <strong>{health?.vectorEnabled ? "enabled" : "lexical fallback"}</strong>
+                  Search:{" "}
+                  <strong>{health?.vectorEnabled ? "Smart search" : "Keyword search"}</strong>
                 </span>
               </>
             )}
           </div>
-          <Link
-            href="/api/health"
-            className="overview-subtle-link"
-            style={{ fontSize: 11.5 }}
-          >
-            /api/health JSON →
-          </Link>
         </div>
       )}
     </>

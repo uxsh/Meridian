@@ -48,9 +48,8 @@ export default async function DocumentsPage({ params, searchParams }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">KNOWLEDGE STUDIO</p>
             <h1>Docs</h1>
-            <p>Co-edit workspace notes with Yjs CRDT snapshots, run hybrid search, and turn highlighted sections into Inbox proposals.</p>
+            <p>Edit shared documents together, search across notes, and turn highlights into drafts for review.</p>
           </div>
         </div>
         <DocumentTools

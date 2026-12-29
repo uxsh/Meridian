@@ -146,9 +146,8 @@ export default async function OverviewPage({ params }: Props) {
       <div className="content overview-content">
         <div className="page-heading meridian-enter meridian-enter-1">
           <div>
-            <p className="eyebrow">WORKSPACE</p>
-            <h1>Overview</h1>
-            <p>Jump straight into hybrid search, collaborative docs, or pending approval diffs.</p>
+            <h1>Home</h1>
+            <p>Jump straight into search, shared docs, or drafts waiting for review.</p>
           </div>
           <Link href={`/w/${slug}/board`} className="button button-primary">
             Open board
@@ -160,25 +159,25 @@ export default async function OverviewPage({ params }: Props) {
         </div>
 
         <section className="metrics meridian-enter meridian-enter-2" aria-label="Workspace metrics">
-          <Link href={`/w/${slug}/board`} className="metric metric-link glass-card-strong">
+          <Link href={`/w/${slug}/board`} className="metric metric-link">
             <div className="metric-label">Open tasks</div>
             <div className="metric-value tabular">{activeCount}</div>
-            <div className="metric-foot">Planned or in progress →</div>
+            <div className="metric-foot">Planned or in progress</div>
           </Link>
-          <Link href={`/w/${slug}/board`} className="metric metric-link glass-card-strong">
+          <Link href={`/w/${slug}/board`} className="metric metric-link">
             <div className="metric-label">Needs attention</div>
             <div className="metric-value tabular">{atRiskCount}</div>
-            <div className="metric-foot">At risk or blocked →</div>
+            <div className="metric-foot">At risk or blocked</div>
           </Link>
-          <Link href={`/w/${slug}/inbox`} className="metric metric-link glass-card-strong">
+          <Link href={`/w/${slug}/inbox`} className="metric metric-link">
             <div className="metric-label">Pending drafts</div>
             <div className="metric-value tabular">{pendingProposals}</div>
-            <div className="metric-foot">Waiting for approval →</div>
+            <div className="metric-foot">Waiting for approval</div>
           </Link>
-          <Link href={`/w/${slug}/docs`} className="metric metric-link glass-card-strong">
+          <Link href={`/w/${slug}/docs`} className="metric metric-link">
             <div className="metric-label">Documents</div>
             <div className="metric-value tabular">{documentCount}</div>
-            <div className="metric-foot">Searchable notes →</div>
+            <div className="metric-foot">Searchable notes</div>
           </Link>
         </section>
 
@@ -267,9 +266,9 @@ export default async function OverviewPage({ params }: Props) {
                     "Add briefs or meeting notes in Documents to search them across your workspace."}
                 </blockquote>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 12, color: "var(--muted)" }}>
-                  <span>Stored as searchable data</span>
-                  <Link href={`/w/${slug}/docs`} style={{ fontWeight: 600, color: "var(--accent-bright)" }}>
-                    Docs
+                  <span>Available in workspace search</span>
+                  <Link href={`/w/${slug}/docs`} style={{ fontWeight: 600, color: "var(--ink)" }}>
+                    Open docs
                   </Link>
                 </div>
               </div>
@@ -291,12 +290,12 @@ export default async function OverviewPage({ params }: Props) {
                       borderRadius: 13,
                       display: "grid",
                       placeItems: "center",
-                      border: "1px solid var(--glass-border-subtle)",
-                      background: "var(--accent-soft)",
-                      color: "var(--accent-bright)",
+                      border: "1px solid var(--line)",
+                      background: "var(--glass-rail)",
+                      color: "var(--ink)",
                     }}
                   >
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                       <polyline points="14 2 14 8 20 8" />
                       <line x1="8" y1="13" x2="16" y2="13" />
@@ -310,7 +309,7 @@ export default async function OverviewPage({ params }: Props) {
                         : `${documentCount} searchable note${documentCount === 1 ? "" : "s"}`}
                     </div>
                     <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                      Indexed for workspace search
+                      Ready to find in search
                     </div>
                   </div>
                 </div>

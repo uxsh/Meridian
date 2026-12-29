@@ -145,17 +145,17 @@ export function CommandPalette({
   const entries = useMemo<PaletteEntry[]>(() => {
     const trimmed = query.trim().toLowerCase();
     const navItems: PaletteEntry[] = [
-      { id: "nav-overview", group: "Views", label: "Overview", href: `/w/${slug}/overview` },
-      { id: "nav-channels", group: "Views", label: "Channels", href: `/w/${slug}/channels` },
-      { id: "nav-activity", group: "Views", label: "Mentions & Saved", subtitle: "Unread mentions, threads, bookmarks, and reminders", href: `/w/${slug}/activity` },
+      { id: "nav-overview", group: "Views", label: "Home", href: `/w/${slug}/overview` },
+      { id: "nav-channels", group: "Views", label: "Chat", href: `/w/${slug}/channels` },
+      { id: "nav-activity", group: "Views", label: "Mentions", subtitle: "Unread mentions, threads, bookmarks, and reminders", href: `/w/${slug}/activity` },
       { id: "nav-saved", group: "Views", label: "Saved items", subtitle: "Bookmarked messages and docs", href: `/w/${slug}/activity?tab=saved` },
       { id: "nav-threads", group: "Views", label: "Unread threads", subtitle: "Recent replies across channels", href: `/w/${slug}/activity?tab=threads` },
       { id: "nav-board", group: "Views", label: "Board", href: `/w/${slug}/board` },
       { id: "nav-inbox", group: "Views", label: "Inbox", href: `/w/${slug}/inbox` },
-      { id: "nav-docs", group: "Views", label: "Doc Studio", subtitle: "Collaborative CRDT docs and indexed search", href: `/w/${slug}/docs` },
-      { id: "nav-audit", group: "Views", label: "Activity", href: `/w/${slug}/audit` },
+      { id: "nav-docs", group: "Views", label: "Docs", subtitle: "Live documents and smart search", href: `/w/${slug}/docs` },
+      { id: "nav-audit", group: "Views", label: "Activity log", href: `/w/${slug}/audit` },
       { id: "nav-members", group: "Views", label: "Members", subtitle: "Directory, roles, and export", href: `/w/${slug}/settings/members` },
-      { id: "nav-security", group: "Views", label: "Security", subtitle: "2FA, invites, webhooks, bot tokens, sessions", href: `/w/${slug}/settings/security` },
+      { id: "nav-security", group: "Views", label: "Security", subtitle: "Two-factor auth, invites, webhooks, and sessions", href: `/w/${slug}/settings/security` },
     ];
     if (isAdmin) {
       navItems.push({
@@ -238,13 +238,13 @@ export function CommandPalette({
         type="button"
         className="palette-trigger"
         onClick={() => setOpen(true)}
-        aria-label="Open quick switcher"
+        aria-label="Open quick switcher and search"
       >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <line x1="21" y1="21" x2="16.65" y2="16.65" />
         </svg>
-        <span>Jump to…</span>
+        <span className="palette-trigger-label">Search Meridian…</span>
         <kbd>⌘K</kbd>
       </button>
 
@@ -317,8 +317,8 @@ export function CommandPalette({
                 {retrievalMode && query.trim().length >= 2 && (
                   <span className="palette-provenance">
                     {retrievalMode === "hybrid_rrf"
-                      ? "Hybrid vector + lexical"
-                      : "Lexical ranking"}
+                      ? "Smart search"
+                      : "Keyword search"}
                   </span>
                 )}
               </div>

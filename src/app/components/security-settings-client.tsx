@@ -386,9 +386,9 @@ export function SecuritySettingsClient({
       <section className="panel glass-card-strong stack" style={{ padding: 19 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div>
-            <h2 className="section-title" style={{ margin: 0 }}>Two-factor authentication (TOTP)</h2>
+            <h2 className="section-title" style={{ margin: 0 }}>Two-factor authentication</h2>
             <p style={{ margin: "3px 0 0", color: "var(--muted)", fontSize: 13 }}>
-              Protect your sign-in with any standard authenticator app.
+              Protect your sign-in with an authenticator app.
             </p>
           </div>
           <span className={`pill ${totpEnabled ? "pill-approved" : ""}`}>
@@ -489,7 +489,7 @@ export function SecuritySettingsClient({
             <div>
               <h2 className="section-title" style={{ margin: 0 }}>Invite &amp; password reset links</h2>
               <p style={{ margin: "3px 0 0", color: "var(--muted)", fontSize: 13 }}>
-                Generates a single-use link you can share offline or over LAN (works without SMTP).
+                Creates a one-time link you can share directly without email setup.
               </p>
             </div>
             <form className="form-row" style={{ alignItems: "flex-end" }} onSubmit={createAuthToken}>
@@ -546,9 +546,9 @@ export function SecuritySettingsClient({
           {/* Signed outgoing webhooks */}
           <section className="panel glass-card-strong stack" style={{ padding: 19 }}>
             <div>
-              <h2 className="section-title" style={{ margin: 0 }}>Signed outgoing webhooks</h2>
+              <h2 className="section-title" style={{ margin: 0 }}>Webhooks</h2>
               <p style={{ margin: "3px 0 0", color: "var(--muted)", fontSize: 13 }}>
-                Sends HMAC-SHA256 signed POST events (<code className="inline-kbd">x-meridian-signature</code>) to external endpoints.
+                Send signed event updates to another app or URL when workspace changes happen.
               </p>
             </div>
             <form className="stack" onSubmit={createWebhook}>
@@ -631,7 +631,7 @@ export function SecuritySettingsClient({
             )}
             {deliveries.length > 0 && (
               <div className="stack" style={{ gap: 8 }}>
-                <h3 style={{ margin: 0, fontSize: 13.5 }}>Recent webhook deliveries &amp; dead-letter log</h3>
+                <h3 style={{ margin: 0, fontSize: 13.5 }}>Recent &amp; failed deliveries</h3>
                 <div className="table-scroll">
                   <table className="audit-table">
                     <thead><tr><th>Webhook</th><th>Event</th><th>Status</th><th>Attempts</th><th>Time</th><th /></tr></thead>
@@ -670,9 +670,9 @@ export function SecuritySettingsClient({
           {/* Scoped bot tokens */}
           <section className="panel glass-card-strong stack" style={{ padding: 19 }}>
             <div>
-              <h2 className="section-title" style={{ margin: 0 }}>Scoped bot tokens</h2>
+              <h2 className="section-title" style={{ margin: 0 }}>API tokens</h2>
               <p style={{ margin: "3px 0 0", color: "var(--muted)", fontSize: 13 }}>
-                Bearer tokens (<code className="inline-kbd">mrd_bot_…</code>) for internal scripts hitting the workspace API.
+                Tokens for scripts and automations that connect to this workspace.
               </p>
             </div>
             <form className="form-row" style={{ alignItems: "flex-end" }} onSubmit={createBotToken}>
@@ -753,7 +753,7 @@ export function SecuritySettingsClient({
             ) : (
               <div className="table-scroll">
                 <table className="audit-table">
-                  <thead><tr><th>User</th><th>Device</th><th>IP Hash</th><th>Last seen</th><th /></tr></thead>
+                  <thead><tr><th>User</th><th>Device</th><th>Location ID</th><th>Last seen</th><th /></tr></thead>
                   <tbody>
                     {sessions.map((s) => (
                       <tr key={s.id}>

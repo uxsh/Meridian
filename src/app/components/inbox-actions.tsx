@@ -28,13 +28,13 @@ function extractPlanSteps(payload: unknown): PlanStepSummary[] {
 
 const SAMPLE_PROMPTS = [
   {
-    label: "Multi-step rollout plan",
+    label: "Launch readiness plan",
     prompt: "Create a multi-step launch readiness plan with task dependencies and a status doc update grounded in the launch brief.",
     multiStep: true,
   },
   {
-    label: "Audit webhook retry risk",
-    prompt: "Review the webhook delivery notes and draft a follow-up task if any retry or TLS checks are missing.",
+    label: "Review webhook checks",
+    prompt: "Review the webhook delivery notes and draft a follow-up task if any retry or security checks are missing.",
     multiStep: false,
   },
 ] as const;
@@ -185,10 +185,8 @@ export function InboxActions({
           className="stack"
           style={{
             gap: 6,
-            padding: 10,
-            borderRadius: 11,
-            border: "1px solid var(--glass-tier3-border)",
-            background: "var(--glass-surface-fallback)",
+            padding: "8px 0 12px",
+            borderBottom: "1px solid var(--glass-border-subtle)",
           }}
         >
           <span
@@ -399,10 +397,15 @@ export function ProposalComposer({ slug }: { slug: string }) {
         return;
       }
       setPrompt("");
-      const engineLabel = data.proposal?.engineUsed
-        ? ` via ${data.proposal.engineUsed}`
-        : "";
-      const msg = `Proposal is ready for review${engineLabel}.`;
+      const engineName =
+        data.proposal?.engineUsed === "POLLINATIONS"
+          ? "Pollinations.ai"
+          : data.proposal?.engineUsed === "FALLBACK"
+            ? "built-in backup"
+            : data.proposal?.engineUsed;
+      const msg = engineName
+        ? `Draft ready for review (${engineName}).`
+        : "Draft ready for review.";
       setStatus(msg);
       pushToast(msg, "success");
       router.refresh();
@@ -454,7 +457,7 @@ export function ProposalComposer({ slug }: { slug: string }) {
             onChange={(event) => setMultiStep(event.currentTarget.checked)}
             disabled={busy}
           />
-          Multi-step plan (tasks + status doc diff)
+          Multi-step plan (tasks + doc update)
         </label>
         <button className="button button-primary" type="submit" disabled={busy || !prompt.trim()}>
           {busy ? "Drafting…" : "Create draft"}

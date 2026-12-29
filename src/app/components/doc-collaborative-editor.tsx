@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import { useRouter } from "next/navigation";
+import { GlassSheet } from "@/app/components/glass-sheet";
 import { useToast } from "@/app/components/toast-provider";
 import { formatDateTime } from "@/lib/format-date";
 import { connectWorkspaceRealtime } from "@/lib/realtime-client";
@@ -59,6 +60,7 @@ export function DocCollaborativeEditor({
   const [selectedExcerpt, setSelectedExcerpt] = useState("");
   const [converting, setConverting] = useState(false);
   const [collaborators, setCollaborators] = useState<CollaboratorCursor[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -94,7 +96,7 @@ export function DocCollaborativeEditor({
           setSnapshots(sData.snapshots ?? []);
         }
       } catch {
-        if (!cancelled) setError("Could not load collaborative document state.");
+        if (!cancelled) setError("Could not load document.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -183,7 +185,7 @@ export function DocCollaborativeEditor({
         error?: string;
       };
       if (!response.ok) {
-        setError(data.error ?? "Failed to sync document update.");
+        setError(data.error ?? "Failed to save document update.");
         return;
       }
       if (typeof data.docVersion === "number") setDocVersion(data.docVersion);
@@ -192,9 +194,9 @@ export function DocCollaborativeEditor({
         data.docVersion ?? docVersion,
         data.indexingStatus ?? indexingStatus,
       );
-      pushToast(`Synced v${data.docVersion ?? docVersion}.`, "success");
+      pushToast(`Saved v${data.docVersion ?? docVersion}.`, "success");
     } catch {
-      setError("Network error while saving collaborative edit.");
+      setError("Network error while saving document.");
     } finally {
       setSaving(false);
     }
@@ -218,14 +220,14 @@ export function DocCollaborativeEditor({
         error?: string;
       };
       if (!response.ok || !data.snapshot) {
-        setError(data.error ?? "Could not create snapshot.");
+        setError(data.error ?? "Could not save version.");
         return;
       }
       setSnapshots((prev) => [data.snapshot!, ...prev]);
       setSnapshotLabel("");
       pushToast(`Saved ${data.snapshot.label}.`, "success");
     } catch {
-      setError("Network error while saving snapshot.");
+      setError("Network error while saving version.");
     } finally {
       setCreatingSnap(false);
     }
@@ -249,17 +251,17 @@ export function DocCollaborativeEditor({
         error?: string;
       };
       if (!response.ok || !data.restored) {
-        setError(data.error ?? "Could not restore snapshot.");
+        setError(data.error ?? "Could not restore version.");
         return;
       }
       setContent(data.restored.content);
       setDocVersion(data.restored.docVersion);
       setIndexingStatus(data.restored.indexingStatus);
       onVersionChangeRef.current?.(data.restored.docVersion, data.restored.indexingStatus);
-      pushToast(`Restored snapshot (now v${data.restored.docVersion}).`, "info");
+      pushToast(`Restored version (now v${data.restored.docVersion}).`, "info");
       router.refresh();
     } catch {
-      setError("Network error while restoring snapshot.");
+      setError("Network error while restoring version.");
     } finally {
       setRestoringId(null);
     }
@@ -297,9 +299,9 @@ export function DocCollaborativeEditor({
         setError(data.error ?? "Could not convert section to proposal.");
         return;
       }
-      pushToast("Drafted multi-step proposal in Inbox from document section.", "success");
+      pushToast("Drafted a plan in Inbox from your selection.", "success");
     } catch {
-      setError("Network error while converting section to proposal.");
+      setError("Network error while converting section to draft.");
     } finally {
       setConverting(false);
     }
@@ -307,7 +309,7 @@ export function DocCollaborativeEditor({
 
   if (loading) {
     return (
-      <div className="stack" style={{ gap: 10 }} role="status" aria-label="Loading collaborative editor">
+      <div className="stack" style={{ gap: 10 }} role="status" aria-label="Loading document editor">
         <div className="skeleton-line" style={{ width: "42%" }} />
         <div className="skeleton-line" style={{ width: "100%", height: 220 }} />
       </div>
@@ -326,12 +328,20 @@ export function DocCollaborativeEditor({
         }}
       >
         <span className="tabular" style={{ fontSize: 12, color: "var(--muted)" }}>
-          Yjs CRDT · v{docVersion} · Index: {indexingStatus.toLowerCase()}
+          Live Document · v{docVersion} · {indexingStatus.toLowerCase()}
           {collaborators.length > 0
             ? ` · ${collaborators.map((c) => c.displayName).join(", ")} active`
             : ""}
         </span>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="small-button tabular"
+            onClick={() => setHistoryOpen(true)}
+            aria-expanded={historyOpen}
+          >
+            History ({snapshots.length})
+          </button>
           {canEdit && (
             <button
               type="button"
@@ -339,7 +349,7 @@ export function DocCollaborativeEditor({
               disabled={saving}
               onClick={() => void saveUpdate(content)}
             >
-              {saving ? "Syncing…" : "Sync edit"}
+              {saving ? "Saving…" : "Save changes"}
             </button>
           )}
           {canEdit && (
@@ -352,8 +362,8 @@ export function DocCollaborativeEditor({
               {converting
                 ? "Drafting…"
                 : selectedExcerpt
-                  ? "Convert selection to plan"
-                  : "Convert doc to plan"}
+                  ? "Turn selection into plan"
+                  : "Turn doc into plan"}
             </button>
           )}
         </div>
@@ -361,14 +371,14 @@ export function DocCollaborativeEditor({
 
       <textarea
         ref={textareaRef}
-        aria-label="Collaborative Yjs document editor"
+        aria-label="Live document editor"
         className="doc-crdt-editor"
         value={content}
         readOnly={!canEdit}
         onChange={(e) => setContent(e.currentTarget.value)}
         onSelect={handleSelectionChange}
         onKeyUp={handleSelectionChange}
-        rows={12}
+        rows={14}
       />
 
       {selectedExcerpt && (
@@ -383,7 +393,7 @@ export function DocCollaborativeEditor({
           }}
         >
           <span>
-            Selection ready ({selectedExcerpt.length} chars) — click &ldquo;Convert selection to plan&rdquo; to draft tasks in Inbox.
+            Selection ready ({selectedExcerpt.length} chars) — turn it into a review draft in Inbox.
           </span>
           <button
             type="button"
@@ -402,83 +412,97 @@ export function DocCollaborativeEditor({
         </p>
       )}
 
-      <div
-        className="stack"
-        style={{
-          gap: 8,
-          padding: 12,
-          borderRadius: 12,
-          border: "1px solid var(--glass-tier3-border)",
-          background: "var(--glass-surface-fallback)",
-        }}
+      <GlassSheet
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        title="Version history"
+        subtitle={`Currently viewing v${docVersion} · ${snapshots.length} saved version${snapshots.length === 1 ? "" : "s"}`}
+        ariaLabel="Version history sheet"
+        width="min(460px, 94vw)"
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 12.5 }}>Version snapshots ({snapshots.length})</strong>
+        <div className="inbox-drawer-stack">
           {canEdit && (
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input
-                type="text"
-                value={snapshotLabel}
-                onChange={(e) => setSnapshotLabel(e.currentTarget.value)}
-                placeholder="Snapshot label…"
-                aria-label="Snapshot label"
-                maxLength={120}
-                style={{
-                  border: "1px solid var(--glass-tier3-border)",
-                  borderRadius: 8,
-                  padding: "4px 8px",
-                  fontSize: 12,
-                  background: "var(--glass-tier3-bg)",
-                  color: "var(--ink)",
-                }}
-              />
-              <button
-                type="button"
-                className="small-button"
-                disabled={creatingSnap}
-                onClick={() => void createSnapshot()}
-              >
-                {creatingSnap ? "Saving…" : "Save snapshot"}
-              </button>
+            <div className="inbox-drawer-section">
+              <span className="inbox-drawer-label">Save current version</span>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  type="text"
+                  value={snapshotLabel}
+                  onChange={(e) => setSnapshotLabel(e.currentTarget.value)}
+                  placeholder="Optional label (e.g., Pre-launch edits)"
+                  aria-label="Version label"
+                  maxLength={120}
+                  style={{
+                    flex: 1,
+                    border: "1px solid var(--glass-tier3-border)",
+                    borderRadius: 10,
+                    padding: "8px 11px",
+                    fontSize: 13,
+                    background: "var(--glass-surface-fallback)",
+                    color: "var(--ink)",
+                  }}
+                />
+                <button
+                  type="button"
+                  className="button button-primary"
+                  style={{ minHeight: 36, padding: "0 14px" }}
+                  disabled={creatingSnap}
+                  onClick={() => void createSnapshot()}
+                >
+                  {creatingSnap ? "Saving…" : "Save"}
+                </button>
+              </div>
             </div>
           )}
-        </div>
 
-        {snapshots.length === 0 ? (
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>
-            No snapshots saved yet.
-          </span>
-        ) : (
-          <div style={{ display: "grid", gap: 6, maxHeight: 140, overflowY: "auto" }}>
-            {snapshots.map((snap) => (
-              <div
-                key={snap.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 12,
-                }}
-              >
-                <span className="tabular">
-                  <strong>{snap.label}</strong> · v{snap.seq} · {formatDateTime(snap.createdAt)}
-                </span>
-                {canEdit && (
-                  <button
-                    type="button"
-                    className="small-button"
-                    disabled={restoringId === snap.id}
-                    onClick={() => void restoreSnapshot(snap.id)}
+          <div className="inbox-drawer-section">
+            <span className="inbox-drawer-label">Saved versions</span>
+            {snapshots.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
+                No versions saved yet. Save a version anytime to restore it later.
+              </p>
+            ) : (
+              <div style={{ display: "grid", gap: 0 }}>
+                {snapshots.map((snap, index) => (
+                  <div
+                    key={snap.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: "12px 0",
+                      borderTop: index > 0 ? "1px solid var(--glass-border-subtle)" : undefined,
+                    }}
                   >
-                    {restoringId === snap.id ? "Restoring…" : "Restore"}
-                  </button>
-                )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--ink)" }}>
+                        {snap.label}
+                      </div>
+                      <div className="tabular" style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                        v{snap.seq} · {formatDateTime(snap.createdAt)}
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className="small-button"
+                        disabled={restoringId === snap.id}
+                        onClick={() => {
+                          void restoreSnapshot(snap.id);
+                          setHistoryOpen(false);
+                        }}
+                      >
+                        {restoringId === snap.id ? "Restoring…" : "Restore"}
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      </GlassSheet>
     </div>
   );
 }

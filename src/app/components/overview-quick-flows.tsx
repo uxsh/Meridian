@@ -22,32 +22,32 @@ export function OverviewQuickFlows({
         onClick={() => window.dispatchEvent(new CustomEvent("meridian:open-palette"))}
       >
         <div>
-          <strong>Hybrid Workspace Search</strong>
-          <span>Filter messages &amp; docs with RRF citations</span>
+          <strong>Smart Search</strong>
+          <span>Search messages and docs with source links</span>
         </div>
         <kbd className="inline-kbd">⌘K</kbd>
       </button>
 
       <Link href={`/w/${slug}/docs`} className="overview-flow-card">
         <div>
-          <strong>CRDT Doc Studio</strong>
+          <strong>Live Documents</strong>
           <span className="tabular">
-            {documentCount} indexed doc{documentCount === 1 ? "" : "s"} · live snapshots
+            {documentCount} document{documentCount === 1 ? "" : "s"} · version history
           </span>
         </div>
-        <span style={{ color: "var(--accent-bright)", fontSize: 13, fontWeight: 600 }}>
+        <span style={{ color: "var(--muted)", fontSize: 13, fontWeight: 500 }}>
           Open →
         </span>
       </Link>
 
       <Link href={`/w/${slug}/inbox`} className="overview-flow-card">
         <div>
-          <strong>Approval Diff Inbox</strong>
+          <strong>Review Inbox</strong>
           <span className="tabular">
-            {pendingProposals} draft{pendingProposals === 1 ? "" : "s"} awaiting human review
+            {pendingProposals} draft{pendingProposals === 1 ? "" : "s"} awaiting review
           </span>
         </div>
-        <span style={{ color: "var(--accent-bright)", fontSize: 13, fontWeight: 600 }}>
+        <span style={{ color: "var(--muted)", fontSize: 13, fontWeight: 500 }}>
           Review →
         </span>
       </Link>

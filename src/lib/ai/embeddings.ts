@@ -133,7 +133,7 @@ export async function inspectEmbeddingCapability(
       provider: cfg.provider ?? null,
       model: cfg.model ?? null,
       warning:
-        "No embedding model is configured. Knowledge search is using tsvector lexical retrieval.",
+        "Keyword search is active. Connect a search model to enable smart semantic search.",
     };
   }
 
@@ -147,7 +147,7 @@ export async function inspectEmbeddingCapability(
       dimensions: null,
       provider: cfg.provider,
       model: cfg.model,
-      warning: `${cfg.provider} does not provide vector embeddings; falling back to tsvector lexical retrieval.`,
+      warning: `${cfg.provider} does not support smart semantic search; using lexical keyword search instead.`,
     };
   }
 
@@ -160,7 +160,7 @@ export async function inspectEmbeddingCapability(
         provider: cfg.provider,
         model: cfg.model,
         warning:
-          "OpenAI embedding API key is missing; falling back to tsvector lexical retrieval.",
+          "OpenAI API key is missing for smart search; using keyword search instead.",
       };
     }
     if (supportsOpenAiMatryoshka768(cfg.model)) {
@@ -200,7 +200,7 @@ export async function inspectEmbeddingCapability(
       dimensions: null,
       provider: cfg.provider,
       model: cfg.model,
-      warning: `Embedding model "${cfg.model}" does not support Matryoshka 768-d reduction; using tsvector lexical retrieval instead of degraded vectors.`,
+      warning: `Search model "${cfg.model}" is not supported; using keyword search instead.`,
     };
   }
 
@@ -213,7 +213,7 @@ export async function inspectEmbeddingCapability(
         provider: cfg.provider,
         model: cfg.model,
         warning:
-          "Gemini API key is missing for embeddings; falling back to tsvector lexical retrieval.",
+          "Gemini API key is missing for smart search; using keyword search instead.",
       };
     }
     if (options?.liveProbe) {
@@ -253,7 +253,7 @@ export async function inspectEmbeddingCapability(
       dimensions: null,
       provider: cfg.provider,
       model: cfg.model,
-      warning: `Gemini model "${cfg.model}" is not a verified 768-d embedding model; falling back to tsvector lexical retrieval.`,
+      warning: `Gemini model "${cfg.model}" is not supported for smart search; using keyword search instead.`,
     };
   }
 
@@ -297,7 +297,7 @@ export async function inspectEmbeddingCapability(
     dimensions: null,
     provider: cfg.provider,
     model: cfg.model,
-    warning: `Ollama embedding model "${cfg.model}" does not advertise native 768-d output; test/probe or use a native 768-d model. Falling back to tsvector lexical retrieval.`,
+    warning: `Ollama model "${cfg.model}" is not confirmed compatible with smart search; test the connection or use keyword search.`,
   };
 }
 

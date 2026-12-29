@@ -2267,8 +2267,7 @@ export function ChannelsWorkspace({
               {threadSummary && (
                 <div className="callout summary-stream-box" role="status">
                   <p className="inspector-label">
-                    Summary · {threadSummary.provider} ({threadSummary.model})
-                    {threadSummary.usageEstimated ? " · est. tokens" : ""}
+                    Summary · {threadSummary.provider === "POLLINATIONS" ? "Pollinations.ai" : threadSummary.provider === "FALLBACK" ? "Built-in backup" : threadSummary.provider} ({threadSummary.model})
                   </p>
                   <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{threadSummary.text}</p>
                 </div>
@@ -2277,11 +2276,19 @@ export function ChannelsWorkspace({
               {draftResult && (
                 <div className="proposal-status-card" role="status">
                   <div className="proposal-status-head">
-                    <strong>{draftResult.type.replaceAll("_", " ")}</strong>
-                    <span className="pill pill-risk">{draftResult.status}</span>
+                    <strong>{draftResult.type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}</strong>
+                    <span className="inbox-status-text pending">{draftResult.status.toLowerCase()}</span>
                   </div>
                   <p>
-                    Drafted via <strong>{draftResult.engineUsed}</strong> ({draftResult.model}). Awaiting human approval.
+                    Drafted with{" "}
+                    <strong>
+                      {draftResult.engineUsed === "POLLINATIONS"
+                        ? "Pollinations.ai"
+                        : draftResult.engineUsed === "FALLBACK"
+                          ? "built-in backup"
+                          : draftResult.engineUsed}
+                    </strong>
+                    . Waiting for review.
                   </p>
                   <Link href={`/w/${slug}/inbox`} className="proposal-status-link">
                     Open in Inbox →

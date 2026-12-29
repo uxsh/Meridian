@@ -83,13 +83,32 @@ export function buildProposalDryRunDiff(payload: ProposalPayload): DryRunStepDif
     });
   }
 
+  const fields: Array<{ key: string; value: string }> = [];
+  if (payload.type === "CREATE_TASK") {
+    if (payload.description) fields.push({ key: "Details", value: payload.description });
+    if (payload.ownerId) fields.push({ key: "Owner", value: payload.ownerId });
+    if (payload.dueAt) fields.push({ key: "Due", value: payload.dueAt });
+  } else if (payload.type === "UPDATE_TASK_STATUS") {
+    fields.push({ key: "Task", value: payload.taskId });
+    fields.push({ key: "New status", value: payload.status.replaceAll("_", " ") });
+  } else if (payload.type === "ADD_DEPENDENCY") {
+    fields.push({ key: "Waits on", value: payload.blockerTaskId });
+    fields.push({ key: "Blocked task", value: payload.blockedTaskId });
+  } else if (payload.type === "REASSIGN_OWNER") {
+    fields.push({ key: "Task", value: payload.taskId });
+    fields.push({ key: "New owner", value: payload.ownerId ?? "Unassigned" });
+  } else if (payload.type === "FLAG_RISK") {
+    fields.push({ key: "Task", value: payload.taskId });
+    fields.push({ key: "Status", value: payload.riskState.replaceAll("_", " ") });
+  }
+
   return [
     {
       stepId: "single",
       actionType: payload.type,
       title: "title" in payload && payload.title ? payload.title : payload.type.replaceAll("_", " "),
       status: "PENDING",
-      fields: [],
+      fields,
     },
   ];
 }

@@ -21,7 +21,7 @@ import {
 } from "@/lib/ai/types";
 
 export const DEFAULT_POLLINATIONS_BASE_URL = "https://text.pollinations.ai";
-const GENERATION_TIMEOUT_MS = 14_000;
+const GENERATION_TIMEOUT_MS = 18_000;
 const TEST_TIMEOUT_MS = 6_000;
 
 function extractOpenAiContent(value: unknown): string | null {
@@ -69,10 +69,20 @@ function extractJsonObject(raw: string): string {
   return trimmed;
 }
 
-const POLLINATIONS_PROPOSAL_SYSTEM = `${SYSTEM_PROPOSAL_INSTRUCTION}
+function buildPollinationsProposalSystem(multiStep?: boolean): string {
+  if (multiStep) {
+    return `${SYSTEM_PROPOSAL_INSTRUCTION}
+Output strictly ONE JSON object with no surrounding markdown or commentary. Use this exact shape for multi-step plans:
+{"type":"MULTI_STEP_PLAN","title":"short plan title","summary":"1-2 sentence overview","steps":[{"id":"step-1","status":"PENDING","type":"CREATE_TASK","title":"short task title","description":"brief context"},{"id":"step-2","status":"PENDING","type":"DRAFT_DOCUMENT_SECTION","title":"Document title","sectionTitle":"Section heading","content":"Markdown body grounded in context"}],"citations":[],"rationale":"why this plan helps (or explain clearly if context is insufficient)","idempotencyKey":"<exact key from prompt>"}
+Allowed step types: CREATE_TASK, DRAFT_DOCUMENT_SECTION, UPDATE_TASK_STATUS (uses statusValue, taskId, expectedVersion), ADD_DEPENDENCY (blockerTaskId, blockedTaskId), REASSIGN_OWNER (taskId, ownerId, expectedVersion), FLAG_RISK (taskId, riskState, expectedVersion).
+For citations, ONLY copy exact {"documentId","chunkId","quote"} objects supplied in the prompt (omit extra keys like sectionTitle). If context does not support the request, leave citations as [] and explicitly say what is missing in rationale.`;
+  }
+
+  return `${SYSTEM_PROPOSAL_INSTRUCTION}
 Output strictly ONE JSON object with no surrounding markdown or commentary. Use this exact shape for new tasks:
-{"type":"CREATE_TASK","title":"short clear task title","description":"brief context","citations":[],"rationale":"why this matters","idempotencyKey":"<exact key from prompt>"}
-For citations, ONLY copy exact {documentId, chunkId, quote} objects supplied in the prompt, or use [].`;
+{"type":"CREATE_TASK","title":"short clear task title","description":"brief context","citations":[],"rationale":"why this matters (or explain clearly if context is insufficient)","idempotencyKey":"<exact key from prompt>"}
+For citations, ONLY copy exact {"documentId","chunkId","quote"} objects supplied in the prompt (omit extra keys like sectionTitle), or use []. If context is insufficient or unsupported, refuse to invent details and explain why in rationale.`;
+}
 
 export class PollinationsProvider implements AiProvider {
   readonly providerType = AiProviderType.POLLINATIONS;
@@ -106,7 +116,7 @@ export class PollinationsProvider implements AiProvider {
           temperature: 0.1,
           response_format: { type: "json_object" },
           messages: [
-            { role: "system", content: POLLINATIONS_PROPOSAL_SYSTEM },
+            { role: "system", content: buildPollinationsProposalSystem(input.multiStep) },
             { role: "user", content: buildProposalUserPrompt(input) },
           ],
         }),
@@ -132,7 +142,12 @@ export class PollinationsProvider implements AiProvider {
       );
       const verifiedCitations = payload.citations
         .map((c) => allowedByKey.get(`${c.documentId}:${c.chunkId}`))
-        .filter((c): c is NonNullable<typeof c> => Boolean(c));
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+        .map((c) => ({
+          documentId: c.documentId,
+          chunkId: c.chunkId,
+          quote: c.quote.slice(0, 500),
+        }));
 
       const responseModel =
         isRecord(body) && typeof body.model === "string" && body.model.trim()
@@ -151,7 +166,7 @@ export class PollinationsProvider implements AiProvider {
       };
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
-        console.warn("Pollinations proposal generation fell back to deterministic mode", {
+        console.warn("Pollinations proposal generation fell back to local backup", {
           model: this.modelName,
           reason: error instanceof Error ? error.name : "unknown error",
           requestId: input.requestId,

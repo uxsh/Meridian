@@ -45,7 +45,7 @@ const PROVIDER_META: Record<
     defaultModel: "",
     keyHint: "AIza…",
     needsKey: true,
-    embeddingHint: "Configured via EMBEDDING_MODEL or supported 768-d model",
+    embeddingHint: "Optional smart search model",
   },
   OPENAI: {
     label: "OpenAI",
@@ -59,7 +59,7 @@ const PROVIDER_META: Record<
     defaultModel: "claude-3-5-sonnet-latest",
     keyHint: "sk-ant-…",
     needsKey: true,
-    embeddingHint: "No native embeddings (lexical fallback)",
+    embeddingHint: "Not available (uses keyword search)",
   },
   OLLAMA: {
     label: "Ollama (Self-hosted)",
@@ -69,11 +69,11 @@ const PROVIDER_META: Record<
     embeddingHint: "nomic-embed-text",
   },
   POLLINATIONS: {
-    label: "Pollinations.ai (Keyless demo only)",
+    label: "Pollinations.ai (No key required)",
     defaultModel: "openai",
-    keyHint: "No API key required (public gateway)",
+    keyHint: "No API key required",
     needsKey: false,
-    embeddingHint: "No native embeddings (lexical fallback)",
+    embeddingHint: "Not available (uses keyword search)",
   },
 };
 
@@ -260,8 +260,8 @@ export function AiSettingsForm({
       }
       setConfig(data.config);
       setApiKey("");
-      setStatusMessage("Saved and encrypted at rest with AES-256-GCM.");
-      pushToast("AI settings saved and encrypted.", "success");
+      setStatusMessage("Saved securely.");
+      pushToast("AI settings saved.", "success");
       router.refresh();
     } catch {
       setErrorMessage("Network error while saving AI settings.");
@@ -293,9 +293,9 @@ export function AiSettingsForm({
       setConfig(data.config);
       setApiKey("");
       setStatusMessage(
-        "Workspace AI key deleted. Meridian now uses deterministic fallback mode.",
+        "API key removed. Built-in backup mode is now active.",
       );
-      pushToast("Provider key deleted. Fallback mode active.", "info");
+      pushToast("API key removed. Backup mode active.", "info");
       router.refresh();
     } catch {
       setErrorMessage("Network error while deleting AI configuration.");
@@ -312,17 +312,21 @@ export function AiSettingsForm({
         ? "paused"
         : "";
   const bannerLabel = config.configured
-    ? `${PROVIDER_META[config.provider].label} · ${config.model || "Auto-discovered"}`
+    ? `${PROVIDER_META[config.provider].label} · ${config.model || "Default model"}`
     : pollinationsActive
-      ? "Demo gateway active (Pollinations.ai)"
-      : "Deterministic fallback mode";
+      ? "Live AI active (Pollinations.ai)"
+      : "Built-in backup mode";
+  const searchModeLabel =
+    config.embeddingCompatibility === "lexical_fallback"
+      ? "Keyword search"
+      : "Smart search";
   const bannerDetail = config.configured
     ? config.isActive
       ? config.maskedKey
-        ? `Encrypted key ${config.maskedKey} · Retrieval: ${config.embeddingCompatibility.replaceAll("_", " ")}`
-        : `No key required · Retrieval: ${config.embeddingCompatibility.replaceAll("_", " ")}`
-      : "Provider paused — proposals use fallback mode"
-    : "No BYOK key stored for this workspace";
+        ? `${config.maskedKey} · Search: ${searchModeLabel}`
+        : `No key required · Search: ${searchModeLabel}`
+      : "Paused — using built-in backup mode"
+    : "No API key connected for this workspace";
 
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -348,7 +352,7 @@ export function AiSettingsForm({
 
       {config.embeddingWarning && (
         <div className="callout" role="status" style={{ fontSize: 13 }}>
-          <strong>Retrieval notice:</strong> {config.embeddingWarning}
+          <strong>Search mode:</strong> {config.embeddingWarning}
         </div>
       )}
 
@@ -357,16 +361,16 @@ export function AiSettingsForm({
           {demoMode && (
             <div className="callout" role="status">
               {pollinationsActive
-                ? "Demo mode runs live AI via Pollinations.ai (public keyless gateway) for synthetic workspace data only, with automatic fallback. Do not enter private data or API keys."
-                : "Demo mode does not save or test API keys. Self-host with Docker to connect a provider."}
+                ? "Demo mode runs live AI with Pollinations.ai for sample workspace data, with automatic backup if unavailable. Avoid entering private data or API keys."
+                : "Demo mode does not save or test API keys. Self-host to connect your own provider."}
             </div>
           )}
           <div>
             <h2 className="section-title">Provider</h2>
             <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
               {provider === "POLLINATIONS"
-                ? "Public keyless endpoint for demos and non-sensitive data only. Automatically falls back if unavailable."
-                : "Keys are encrypted at rest with AES-256-GCM and never shown again after saving."}
+                ? "Free service for demos and sample data. Falls back automatically if unavailable."
+                : "API keys are stored encrypted and never displayed again after saving."}
             </p>
           </div>
 
@@ -416,7 +420,7 @@ export function AiSettingsForm({
             </label>
           ) : provider === "POLLINATIONS" ? (
             <div className="callout" style={{ fontSize: 13 }}>
-              No API key required. Uses <strong>https://text.pollinations.ai</strong> — ideal for public demo workspaces. Never send confidential or private company data through this gateway.
+              No API key required. Uses Pollinations.ai for public demo workspaces — avoid sending confidential data.
             </div>
           ) : (
             <label className="field" style={{ margin: 0 }}>
@@ -437,21 +441,21 @@ export function AiSettingsForm({
 
           <div className="form-row">
             <label className="field" style={{ margin: 0 }}>
-              EMBEDDING PROVIDER (768-D HYBRID RAG)
+              SEARCH MODEL (OPTIONAL)
               <select
                 value={embeddingProvider}
                 onChange={(event) =>
                   setEmbeddingProvider(event.currentTarget.value as ProviderValue | "")
                 }
               >
-                <option value="">None (Lexical tsvector fallback)</option>
+                <option value="">None (Keyword search)</option>
                 <option value="GEMINI">Google Gemini</option>
                 <option value="OPENAI">OpenAI</option>
                 <option value="OLLAMA">Ollama (Self-hosted)</option>
               </select>
             </label>
             <label className="field" style={{ margin: 0 }}>
-              EMBEDDING MODEL
+              MODEL NAME
               <input
                 value={embeddingModel}
                 onChange={(event) => setEmbeddingModel(event.currentTarget.value)}
@@ -512,7 +516,7 @@ export function AiSettingsForm({
                 : `Connection failed (${testResult.latencyMs} ms): ${testResult.error ?? "Unknown error"}`}
               {testResult.embeddingWarning && (
                 <div style={{ marginTop: 6, fontSize: 12.5 }}>
-                  Embedding note: {testResult.embeddingWarning}
+                  Search note: {testResult.embeddingWarning}
                 </div>
               )}
             </div>

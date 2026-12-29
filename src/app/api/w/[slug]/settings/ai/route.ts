@@ -46,7 +46,7 @@ function serializeConfig(
       embeddingDims: null,
       embeddingCompatibility: "lexical_fallback",
       embeddingWarning:
-        "No embedding model configured. Knowledge search operates in tsvector lexical retrieval mode.",
+        "Keyword search is active. Connect a search model to enable smart semantic search.",
       dailyTokenBudget: null,
       monthlyTokenBudget: null,
       enforceBudget: false,

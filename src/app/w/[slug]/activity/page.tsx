@@ -20,7 +20,6 @@ export default async function ActivityPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">FOCUS</p>
             <h1>Mentions &amp; Saved</h1>
             <p>Catch up on @mentions, unread thread replies, bookmarks, and personal reminders.</p>
           </div>

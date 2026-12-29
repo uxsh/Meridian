@@ -79,7 +79,7 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
   return (
     <form onSubmit={submit}>
       <label className="field">
-        EMAIL ADDRESS
+        Email address
         <input
           name="email"
           type="email"
@@ -91,7 +91,7 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
         />
       </label>
       <label className="field">
-        PASSWORD
+        Password
         <input
           name="password"
           type="password"
@@ -104,7 +104,7 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
       </label>
       {requiresTotp && (
         <label className="field">
-          AUTHENTICATOR CODE (6 DIGITS)
+          Authenticator code (6 digits)
           <input
             name="totpCode"
             type="text"

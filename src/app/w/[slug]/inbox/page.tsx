@@ -31,7 +31,6 @@ export default async function InboxPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">REVIEW</p>
             <h1>Inbox</h1>
             <p>Drafts stay here until a Member or Admin approves them.</p>
           </div>

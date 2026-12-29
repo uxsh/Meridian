@@ -26,7 +26,6 @@ export default async function AiSettingsPage({ params }: Props) {
         <div className="content">
           <div className="page-heading">
             <div>
-              <p className="eyebrow">ADMIN ACCESS REQUIRED</p>
               <h1>AI Settings</h1>
               <p>
                 Only workspace admins can manage encrypted API keys and provider configuration.
@@ -35,7 +34,7 @@ export default async function AiSettingsPage({ params }: Props) {
           </div>
           <section className="panel glass-card-strong" style={{ padding: 24, maxWidth: 640 }}>
             <div className="callout">
-              Your current role is <strong>{context.membership.role}</strong>. Ask a workspace Admin to configure or rotate the BYOK provider key for this workspace.
+              Your current role is <strong>{context.membership.role}</strong>. Ask a workspace Admin to configure or update the AI provider key for this workspace.
             </div>
           </section>
         </div>
@@ -99,7 +98,7 @@ export default async function AiSettingsPage({ params }: Props) {
         embeddingDims: null,
         embeddingCompatibility: "lexical_fallback",
         embeddingWarning:
-          "No embedding model configured. Knowledge search operates in tsvector lexical retrieval mode.",
+          "Keyword search is active. Connect a search model to enable smart search.",
         dailyTokenBudget: null,
         monthlyTokenBudget: null,
         enforceBudget: false,
@@ -111,12 +110,11 @@ export default async function AiSettingsPage({ params }: Props) {
       <div className="content">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">INTEGRATIONS</p>
             <h1>AI Settings</h1>
             <p>
               {pollinationsActive
-                ? "Demo mode uses Pollinations.ai (keyless public gateway) for live summaries and drafts, with automatic fallback."
-                : "Optional: connect Gemini, OpenAI, Anthropic, Ollama, or Pollinations. Without a key, a built-in fallback handles summaries and drafts."}
+                ? "Demo mode uses Pollinations.ai for live summaries and drafts, with automatic backup."
+                : "Optional: connect Gemini, OpenAI, Anthropic, Ollama, or Pollinations. Without a key, a built-in backup handles summaries and drafts."}
             </p>
           </div>
         </div>

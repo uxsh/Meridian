@@ -5,27 +5,53 @@ import { useEffect } from "react";
 function applyTheme(nextDark: boolean) {
   document.documentElement.classList.toggle("dark", nextDark);
   document.documentElement.style.colorScheme = nextDark ? "dark" : "light";
+  const color = nextDark ? "#07090F" : "#FBFBFD";
+  const metas = document.querySelectorAll('meta[name="theme-color"]');
+  if (metas.length > 0) {
+    metas.forEach((meta) => {
+      meta.setAttribute("content", color);
+    });
+  }
 }
 
-function readStoredDark(): boolean {
+function readActiveDark(): boolean {
   try {
-    return window.localStorage.getItem("meridian-theme") !== "light";
+    const stored = window.localStorage.getItem("meridian-theme");
+    if (stored === "dark") return true;
+    if (stored === "light") return false;
   } catch {
-    return document.documentElement.classList.contains("dark");
+    // Ignore storage access errors in restricted iframes or private mode.
   }
+  return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
 }
 
 export function ThemeToggle() {
   useEffect(() => {
-    applyTheme(readStoredDark());
+    applyTheme(readActiveDark());
+
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    function onSystemChange(event: MediaQueryListEvent) {
+      try {
+        const stored = window.localStorage.getItem("meridian-theme");
+        if (stored === "dark" || stored === "light") return;
+      } catch {
+        // Ignore storage read errors and follow system.
+      }
+      applyTheme(event.matches);
+    }
 
     function onStorage(event: StorageEvent) {
       if (event.key === "meridian-theme") {
-        applyTheme(event.newValue !== "light");
+        applyTheme(readActiveDark());
       }
     }
+
+    mq?.addEventListener("change", onSystemChange);
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return () => {
+      mq?.removeEventListener("change", onSystemChange);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   function toggle() {

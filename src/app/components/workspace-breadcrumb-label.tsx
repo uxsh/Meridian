@@ -3,13 +3,13 @@
 import { usePathname } from "next/navigation";
 
 const SECTION_LABELS: Record<string, string> = {
-  overview: "Overview",
-  channels: "Channels",
-  activity: "Mentions & Saved",
+  overview: "Home",
+  channels: "Chat",
+  activity: "Mentions",
   board: "Board",
   inbox: "Inbox",
   docs: "Docs",
-  audit: "Activity",
+  audit: "Activity log",
   "settings/members": "Members",
   "settings/security": "Security",
   "settings/ai": "AI Settings",
@@ -20,7 +20,7 @@ function getSectionLabel(pathname: string, slug: string): string {
   const prefix = `/w/${slug}/`;
   const rest = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : "";
   const cleaned = rest.replace(/\/+$/, "");
-  if (!cleaned) return "Overview";
+  if (!cleaned) return "Home";
 
   if (SECTION_LABELS[cleaned]) return SECTION_LABELS[cleaned];
 

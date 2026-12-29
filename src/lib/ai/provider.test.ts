@@ -371,7 +371,14 @@ describe("provider-agnostic AI adapters", () => {
       workspaceId: "ws-1",
       prompt: "Load test SSE",
       idempotencyKey: "poll-key-1",
-      context: [{ documentId: "doc-1", chunkId: "chunk-1", quote: "real excerpt" }],
+      context: [
+        {
+          documentId: "doc-1",
+          chunkId: "chunk-1",
+          quote: "real excerpt",
+          sectionTitle: "Release Plan",
+        },
+      ],
     });
     expect(draft.engineUsed).toBe("POLLINATIONS");
     expect(draft.model).toBe("openai-fast");

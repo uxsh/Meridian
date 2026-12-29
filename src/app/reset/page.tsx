@@ -3,23 +3,37 @@ import { Suspense } from "react";
 import { MeridianIcon } from "@/app/components/meridian-icon";
 import { ResetTokenForm } from "@/app/components/reset-token-form";
 import { ThemeToggle } from "@/app/components/theme-toggle";
-import { WaveBackdrop } from "@/app/components/wave-backdrop";
 
 export default function ResetPage() {
   return (
-    <div className="wave-stage">
-      <WaveBackdrop />
-      <main className="login-wrap">
-        <section className="login-card wave-glass-card">
-          <div className="login-card-top">
-            <Link className="wordmark" href="/" style={{ color: "var(--ink)" }}>
-              <MeridianIcon size={28} />
-              <span>Meridian</span>
+    <div className="lp-page" style={{ display: "flex", flexDirection: "column" }}>
+      <header className="lp-nav">
+        <div className="lp-nav-inner">
+          <Link className="lp-brand" href="/">
+            <MeridianIcon size={24} />
+            <span>Meridian</span>
+          </Link>
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <Link href="/login" className="lp-link-quiet" style={{ fontSize: 13 }}>
+              ← Sign in
             </Link>
             <ThemeToggle />
           </div>
-          <h1>Accept invite or reset password</h1>
-          <p>Use your single-use link to set a password and sign in.</p>
+        </div>
+      </header>
+
+      <main className="login-wrap" style={{ flex: 1 }}>
+        <section
+          className="login-card"
+          style={{
+            borderRadius: 22,
+            border: "1px solid var(--lp-line)",
+            background: "var(--lp-surface)",
+            boxShadow: "var(--lp-shadow)",
+          }}
+        >
+          <h1 style={{ marginTop: 0 }}>Set your password</h1>
+          <p>Use your single-use link to accept an invite or reset access.</p>
           <Suspense fallback={<p className="empty-state">Loading…</p>}>
             <ResetTokenForm />
           </Suspense>

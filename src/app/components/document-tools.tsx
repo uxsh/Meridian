@@ -133,7 +133,7 @@ export function DocumentTools({
         const data = (await response.json()) as { document?: PreviewDoc; error?: string };
         if (!response.ok || !data.document) {
           setIsError(true);
-          setMessage(data.error ?? "Could not load document studio view.");
+          setMessage(data.error ?? "Could not open document.");
           return;
         }
         setActiveDoc(data.document);
@@ -154,7 +154,7 @@ export function DocumentTools({
         }
       } catch {
         setIsError(true);
-        setMessage("Could not load document studio view.");
+        setMessage("Could not open document.");
       } finally {
         setActiveLoading(false);
       }
@@ -217,9 +217,9 @@ export function DocumentTools({
   async function copyHash(hash: string) {
     try {
       await navigator.clipboard.writeText(hash);
-      pushToast("Copied SHA-256 hash.", "success");
+      pushToast("File checksum copied.", "success");
     } catch {
-      pushToast("Could not copy hash to clipboard.", "error");
+      pushToast("Could not copy checksum.", "error");
     }
   }
 
@@ -540,8 +540,8 @@ export function DocumentTools({
             name="q"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.currentTarget.value)}
-            placeholder="Hybrid search across docs and chat (e.g., webhook retry kind:doc)…"
-            aria-label="Search workspace knowledge"
+            placeholder="Search across docs and chat (e.g., webhook retry kind:doc)…"
+            aria-label="Search documents and messages"
             required
           />
           <button className="small-button" type="submit" disabled={searching}>
@@ -583,8 +583,8 @@ export function DocumentTools({
         {retrievalMode && searchedQuery && (
           <span className="palette-provenance">
             {retrievalMode === "hybrid_rrf"
-              ? "Hybrid vector + lexical (RRF)"
-              : "Lexical tsvector search"}
+              ? "Smart search"
+              : "Keyword search"}
           </span>
         )}
       </div>
@@ -607,13 +607,13 @@ export function DocumentTools({
         </div>
       )}
 
-      {/* Split-Pane Collaborative Doc Studio */}
+      {/* Split-pane document list and editor */}
       <div className="doc-studio-grid">
         <div className="doc-studio-rail">
           {results.length > 0 && (
-            <section className="panel glass-card-strong" aria-label="Search citations">
+            <section className="panel glass-card-strong" aria-label="Search results">
               <div className="panel-head">
-                <h2>Citations for &ldquo;{searchedQuery}&rdquo;</h2>
+                <h2>Matches for &ldquo;{searchedQuery}&rdquo;</h2>
                 <span className="tabular">{results.length} found</span>
               </div>
               {results.map((result) => {
@@ -723,7 +723,7 @@ export function DocumentTools({
                               {document.fileSize ? ` · ${formatBytes(document.fileSize)}` : ""}
                               {typeof document.docVersion === "number" ? ` · v${document.docVersion}` : ""}
                               {document.indexingStatus ? ` · ${document.indexingStatus.toLowerCase()}` : ""}
-                              {` · ${document.chunkCount} chunk${document.chunkCount === 1 ? "" : "s"} · ${formatDate(document.createdAt)}`}
+                              {` · ${document.chunkCount} section${document.chunkCount === 1 ? "" : "s"} · ${formatDate(document.createdAt)}`}
                             </p>
                           </div>
                         </div>
@@ -756,8 +756,8 @@ export function DocumentTools({
           </section>
         </div>
 
-        {/* Right Split Pane: Active Collaborative CRDT Studio */}
-        <section className="panel glass-card-strong doc-studio-canvas" aria-label="Document studio editor">
+        {/* Right split pane: bright high-contrast document editor */}
+        <section className="panel glass-card-strong doc-studio-canvas" aria-label="Document editor">
           {activeLoading ? (
             <div style={{ padding: 22 }} className="stack" role="status" aria-label="Loading document">
               <div className="skeleton-line" style={{ width: "44%" }} />
@@ -766,7 +766,7 @@ export function DocumentTools({
             </div>
           ) : !activeDoc ? (
             <div className="empty-state" style={{ padding: 48 }}>
-              Select a document from the list to inspect chunks, verify SHA-256 provenance, or co-edit in Yjs CRDT Studio.
+              Select a document to view, edit, or turn passages into a draft plan.
             </div>
           ) : (
             <div>
@@ -776,7 +776,11 @@ export function DocumentTools({
                   <span className="tabular" style={{ fontWeight: 500 }}>
                     {activeDoc.fileName ?? activeDoc.kind.replaceAll("_", " ").toLowerCase()}
                     {activeDoc.fileSize ? ` · ${formatBytes(activeDoc.fileSize)}` : ""}
-                    {activeDoc.scanStatus ? ` · scan: ${activeDoc.scanStatus.toLowerCase()}` : ""}
+                    {activeDoc.scanStatus === "VERIFIED"
+                      ? " · Checked"
+                      : activeDoc.scanStatus === "QUARANTINED"
+                        ? " · Flagged"
+                        : ""}
                   </span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -784,10 +788,10 @@ export function DocumentTools({
                     type="button"
                     className="sha-chip"
                     onClick={() => void copyHash(activeDoc.contentHash)}
-                    aria-label={`Copy SHA-256 hash for ${activeDoc.title}`}
-                    title={`Copy full SHA-256: ${activeDoc.contentHash}`}
+                    aria-label={`Copy file checksum for ${activeDoc.title}`}
+                    title={`Copy file checksum: ${activeDoc.contentHash}`}
                   >
-                    sha256:{activeDoc.contentHash.slice(0, 10)}
+                    Checksum {activeDoc.contentHash.slice(0, 8)}
                   </button>
                   {activeDoc.scanStatus === "QUARANTINED" ? (
                     <span className="tabular" style={{ fontSize: 12, color: "var(--danger)" }}>
@@ -843,10 +847,10 @@ export function DocumentTools({
                   <div className="stack" style={{ gap: 8 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                       <strong style={{ fontSize: 12.5 }}>
-                        Indexed passages ({activeDoc.chunks.length})
+                        Sections ({activeDoc.chunks.length})
                       </strong>
                       <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
-                        Click a passage to highlight &amp; convert to Inbox plan
+                        Select a section to highlight it in the editor
                       </span>
                     </div>
                     <div className="doc-chunk-list">

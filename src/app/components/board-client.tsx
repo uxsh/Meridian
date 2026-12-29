@@ -362,7 +362,6 @@ export function BoardClient({
     <>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">TASKS</p>
           <h1>Board</h1>
           <p>Drag tasks between stages, edit details, and manage blockers.</p>
         </div>
