@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { AuditTableClient } from "@/app/components/audit-table-client";
 import { HttpError } from "@/lib/errors";
+import { slicePaginatedDesc } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -16,11 +17,12 @@ export default async function AuditPage({ params }: Props) {
     throw error;
   }
   const { workspace } = context;
-  const [events, memberships] = await Promise.all([
+  const pageSize = 50;
+  const [rows, memberships] = await Promise.all([
     prisma.auditEvent.findMany({
       where: { workspaceId: workspace.id },
-      orderBy: { createdAt: "desc" },
-      take: 200,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: pageSize + 1,
     }),
     prisma.membership.findMany({
       where: { workspaceId: workspace.id },
@@ -30,6 +32,7 @@ export default async function AuditPage({ params }: Props) {
   const memberNameById = new Map(
     memberships.map((m) => [m.user.id, m.user.displayName]),
   );
+  const paginated = slicePaginatedDesc(rows, pageSize);
 
   return (
     <main className="workspace-pane">
@@ -42,7 +45,10 @@ export default async function AuditPage({ params }: Props) {
           </div>
         </div>
         <AuditTableClient
-          events={events.map((event) => ({
+          slug={slug}
+          initialNextCursor={paginated.nextCursor}
+          initialHasMore={paginated.hasMore}
+          events={paginated.items.map((event) => ({
             id: event.id,
             action: event.action,
             actorType: event.actorType,

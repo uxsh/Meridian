@@ -43,6 +43,7 @@ export async function POST(request: Request) {
         encryptedApiKey: user.totpSecretEnc,
         iv: user.totpIv,
         authTag: user.totpAuthTag,
+        keyVersion: user.totpKeyVersion,
       });
       if (!verifyTotpCode(secret, totpCode)) {
         throw new HttpError(401, "Invalid authenticator code");

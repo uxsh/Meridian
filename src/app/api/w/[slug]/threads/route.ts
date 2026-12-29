@@ -1,6 +1,11 @@
 import { apiHandler } from "@/lib/api";
 import { accessibleChannelsWhere } from "@/lib/channel-access";
 import { channelDisplayName } from "@/lib/channels";
+import {
+  decodeKeysetCursor,
+  encodeKeysetCursor,
+  parseLimitParam,
+} from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -10,6 +15,10 @@ export async function GET(request: Request, context: RouteContext) {
   return apiHandler(request, async () => {
     const { slug } = await context.params;
     const { user, workspace } = await requireWorkspace(slug);
+
+    const url = new URL(request.url);
+    const cursor = decodeKeysetCursor(url.searchParams.get("cursor"));
+    const limit = parseLimitParam(url.searchParams.get("limit"), 40, 100);
 
     const channels = await prisma.channel.findMany({
       where: accessibleChannelsWhere(workspace.id, user.id),
@@ -25,7 +34,12 @@ export async function GET(request: Request, context: RouteContext) {
     });
 
     if (channels.length === 0) {
-      return Response.json({ threads: [], unreadThreadsCount: 0 });
+      return Response.json({
+        threads: [],
+        unreadThreadsCount: 0,
+        nextCursor: null,
+        hasMore: false,
+      });
     }
 
     const channelMap = new Map(
@@ -58,8 +72,8 @@ export async function GET(request: Request, context: RouteContext) {
         deletedAt: null,
         OR: [{ deliverAt: null }, { deliveredAt: { not: null } }],
       },
-      orderBy: { createdAt: "desc" },
-      take: 200,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 400,
       include: {
         author: { select: { id: true, displayName: true } },
       },
@@ -110,7 +124,7 @@ export async function GET(request: Request, context: RouteContext) {
       : [];
     const rootById = new Map(roots.map((r) => [r.id, r]));
 
-    const threads = [...grouped.values()]
+    const allThreads = [...grouped.values()]
       .map((entry) => {
         const root = rootById.get(entry.parentId);
         const ch = channelMap.get(entry.channelId);
@@ -132,13 +146,31 @@ export async function GET(request: Request, context: RouteContext) {
       })
       .filter((t): t is NonNullable<typeof t> => t !== null)
       .sort((a, b) => {
-        if ((b.unreadCount > 0 ? 1 : 0) !== (a.unreadCount > 0 ? 1 : 0)) {
-          return b.unreadCount > 0 ? 1 : -1;
-        }
-        return new Date(b.latestReplyAt).getTime() - new Date(a.latestReplyAt).getTime();
+        const aTime = new Date(a.latestReplyAt).getTime();
+        const bTime = new Date(b.latestReplyAt).getTime();
+        if (bTime !== aTime) return bTime - aTime;
+        return b.parentId.localeCompare(a.parentId);
       });
 
-    const unreadThreadsCount = threads.filter((t) => t.unreadCount > 0).length;
-    return Response.json({ threads, unreadThreadsCount });
+    const unreadThreadsCount = allThreads.filter((t) => t.unreadCount > 0).length;
+    const filteredByCursor = cursor
+      ? allThreads.filter((t) => {
+          const tMs = new Date(t.latestReplyAt).getTime();
+          const cMs = new Date(cursor.createdAt).getTime();
+          return tMs < cMs || (tMs === cMs && t.parentId < cursor.id);
+        })
+      : allThreads;
+
+    const hasMore = filteredByCursor.length > limit;
+    const threads = hasMore ? filteredByCursor.slice(0, limit) : filteredByCursor;
+    const last = threads[threads.length - 1];
+
+    return Response.json({
+      threads,
+      unreadThreadsCount,
+      hasMore,
+      nextCursor:
+        hasMore && last ? encodeKeysetCursor(last.latestReplyAt, last.parentId) : null,
+    });
   });
 }

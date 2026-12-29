@@ -52,9 +52,49 @@ const CHIPS: Array<{ key: CategoryKey; label: string }> = [
   { key: "AI", label: "AI" },
 ];
 
-export function AuditTableClient({ events }: { events: AuditEventRow[] }) {
+export function AuditTableClient({
+  slug,
+  events: initialEvents,
+  initialNextCursor = null,
+  initialHasMore = false,
+}: {
+  slug?: string;
+  events: AuditEventRow[];
+  initialNextCursor?: string | null;
+  initialHasMore?: boolean;
+}) {
+  const [events, setEvents] = useState<AuditEventRow[]>(initialEvents);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [category, setCategory] = useState<CategoryKey>("ALL");
   const [query, setQuery] = useState("");
+
+  async function loadMore() {
+    if (!slug || !nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const response = await fetch(
+        `/api/w/${slug}/audit?cursor=${encodeURIComponent(nextCursor)}&limit=50`,
+      );
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        events?: AuditEventRow[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      if (data.events && data.events.length > 0) {
+        setEvents((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          return [...prev, ...data.events!.filter((e) => !seen.has(e.id))];
+        });
+      }
+      setNextCursor(data.nextCursor ?? null);
+      setHasMore(Boolean(data.hasMore));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const counts = useMemo(() => {
     const map: Record<CategoryKey, number> = {
@@ -125,7 +165,7 @@ export function AuditTableClient({ events }: { events: AuditEventRow[] }) {
               : "No matching events for this filter."}
           </div>
         ) : (
-          <div className="table-scroll">
+          <div className="table-scroll" style={{ maxHeight: 620, overflowY: "auto" }}>
             <table className="audit-table">
               <thead>
                 <tr>
@@ -176,6 +216,18 @@ export function AuditTableClient({ events }: { events: AuditEventRow[] }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {hasMore && nextCursor && (
+          <div style={{ padding: 14, textAlign: "center", borderTop: "1px solid var(--line)" }}>
+            <button
+              type="button"
+              className="small-button"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+            >
+              {loadingMore ? "Loading older events…" : "Load older events"}
+            </button>
           </div>
         )}
       </section>

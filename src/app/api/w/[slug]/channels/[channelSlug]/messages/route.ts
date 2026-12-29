@@ -5,6 +5,12 @@ import { aggregateReactions } from "@/lib/channels";
 import { HttpError } from "@/lib/errors";
 import { publishWorkspaceEvent } from "@/lib/events";
 import { syncMessageMentions } from "@/lib/mentions";
+import {
+  buildKeysetFilter,
+  decodeKeysetCursor,
+  encodeKeysetCursor,
+  parseLimitParam,
+} from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
 import { maybeTriggerSchedulerTick } from "@/lib/scheduler";
@@ -73,6 +79,8 @@ export async function GET(request: Request, context: RouteContext) {
     const url = new URL(request.url);
     const parentId = url.searchParams.get("parentId");
     const scheduledOnly = url.searchParams.get("scheduled") === "1";
+    const cursor = decodeKeysetCursor(url.searchParams.get("cursor"));
+    const limit = parseLimitParam(url.searchParams.get("limit"), 50, 100);
 
     if (scheduledOnly) {
       const scheduled = await prisma.message.findMany({
@@ -121,35 +129,46 @@ export async function GET(request: Request, context: RouteContext) {
         },
       });
       if (!root) throw new HttpError(404, "Thread not found");
-      const replies = await prisma.message.findMany({
+      const keysetWhere = buildKeysetFilter(cursor, "after");
+      const repliesDesc = await prisma.message.findMany({
         where: {
           parentId: root.id,
           channelId: channel.id,
           workspaceId: workspace.id,
           deletedAt: null,
           ...visibleFilter,
+          ...(keysetWhere ?? {}),
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: limit + 1,
         include: {
           author: { select: { id: true, displayName: true } },
           reactions: { select: { emoji: true, userId: true } },
         },
       });
+      const hasMore = repliesDesc.length > limit;
+      const replies = hasMore ? repliesDesc.slice(0, limit) : repliesDesc;
+      const last = replies[replies.length - 1];
       return Response.json({
         root: serializeMessage(root, user.id, replies.length, savedSet),
         replies: replies.map((reply) => serializeMessage(reply, user.id, 0, savedSet)),
+        hasMore,
+        nextCursor: hasMore && last ? encodeKeysetCursor(last.createdAt, last.id) : null,
       });
     }
 
-    const messages = await prisma.message.findMany({
+    const keysetWhere = buildKeysetFilter(cursor, "before");
+    const rowsDesc = await prisma.message.findMany({
       where: {
         channelId: channel.id,
         workspaceId: workspace.id,
         parentId: null,
         deletedAt: null,
         ...visibleFilter,
+        ...(keysetWhere ?? {}),
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
       include: {
         author: { select: { id: true, displayName: true } },
         reactions: { select: { emoji: true, userId: true } },
@@ -157,10 +176,20 @@ export async function GET(request: Request, context: RouteContext) {
       },
     });
 
+    const hasMore = rowsDesc.length > limit;
+    const pageDesc = hasMore ? rowsDesc.slice(0, limit) : rowsDesc;
+    const oldestInPage = pageDesc[pageDesc.length - 1];
+    const chronological = [...pageDesc].reverse();
+
     return Response.json({
-      messages: messages.map((message) =>
+      messages: chronological.map((message) =>
         serializeMessage(message, user.id, message._count.replies, savedSet),
       ),
+      hasMore,
+      nextCursor:
+        hasMore && oldestInPage
+          ? encodeKeysetCursor(oldestInPage.createdAt, oldestInPage.id)
+          : null,
     });
   });
 }

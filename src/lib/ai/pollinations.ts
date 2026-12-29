@@ -15,6 +15,7 @@ import {
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
@@ -126,7 +127,6 @@ export class PollinationsProvider implements AiProvider {
       const rawJson = extractJsonObject(text);
       const payload = parseValidatedProposal(rawJson, input.idempotencyKey);
 
-      // Keep only citations that match verified workspace excerpts provided in input.context.
       const allowedByKey = new Map(
         (input.context ?? []).map((c) => [`${c.documentId}:${c.chunkId}`, c]),
       );
@@ -200,6 +200,18 @@ export class PollinationsProvider implements AiProvider {
   async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
     const result = await this.summarizeThreadWithUsage(messages);
     return result.text;
+  }
+
+  async *summarizeThreadStream(
+    messages: ThreadMessageInput[],
+  ): AsyncGenerator<StreamChunk> {
+    const res = await this.summarizeThreadWithUsage(messages);
+    const words = res.text.split(/(\s+)/);
+    for (let i = 0; i < words.length; i += 4) {
+      const chunk = words.slice(i, i + 4).join("");
+      if (chunk) yield { delta: chunk, model: this.modelName };
+    }
+    yield { delta: "", done: true, usage: res.usage, model: this.modelName };
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

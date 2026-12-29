@@ -76,15 +76,33 @@ export default async function AiSettingsPage({ params }: Props) {
             : hasConfiguredSecret(config)
               ? "Configured ••••"
               : null,
+        embeddingProvider: config.embeddingProvider,
+        embeddingModel: config.embeddingModel,
+        embeddingDims: config.embeddingDims,
+        embeddingCompatibility: config.embeddingCompatibility,
+        embeddingWarning: config.embeddingWarning,
+        dailyTokenBudget: config.dailyTokenBudget,
+        monthlyTokenBudget: config.monthlyTokenBudget,
+        enforceBudget: config.enforceBudget,
         updatedAt: config.updatedAt.toISOString(),
       }
     : {
         configured: pollinationsActive,
         provider: pollinationsActive ? AiProviderType.POLLINATIONS : AiProviderType.GEMINI,
-        model: pollinationsActive ? "openai" : "",
+        model: pollinationsActive ? "openai" : (process.env.GEMINI_MODEL?.trim() ?? ""),
         baseUrl: null,
         isActive: pollinationsActive,
         maskedKey: pollinationsActive ? "No key required (demo)" : null,
+        embeddingProvider:
+          (process.env.EMBEDDING_PROVIDER?.trim().toUpperCase() as AiProviderType | undefined) ?? null,
+        embeddingModel: process.env.EMBEDDING_MODEL?.trim() ?? null,
+        embeddingDims: null,
+        embeddingCompatibility: "lexical_fallback",
+        embeddingWarning:
+          "No embedding model configured. Knowledge search operates in tsvector lexical retrieval mode.",
+        dailyTokenBudget: null,
+        monthlyTokenBudget: null,
+        enforceBudget: false,
         updatedAt: null,
       };
 
@@ -106,6 +124,7 @@ export default async function AiSettingsPage({ params }: Props) {
           slug={slug}
           demoMode={demoMode}
           pollinationsActive={pollinationsActive}
+          geminiEnvModel={process.env.GEMINI_MODEL?.trim() ?? ""}
           initialConfig={initialConfig}
           totalRequests={usageTotals._count.id}
           totalTokensEstimate={usageTotals._sum.tokensEstimate ?? 0}

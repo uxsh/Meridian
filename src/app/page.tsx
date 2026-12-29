@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LandingShowcase } from "@/app/components/landing-showcase";
 import { MeridianIcon } from "@/app/components/meridian-icon";
 import { ThemeToggle } from "@/app/components/theme-toggle";
 import { WaveBackdrop } from "@/app/components/wave-backdrop";
@@ -8,32 +9,32 @@ const features = [
   {
     index: "01",
     title: "Channels and threads",
-    body: "Talk in team channels with live updates and replies stored in Postgres. No 90-day cutoff.",
+    body: "Live team chat via WebSocket gateway or SSE fallback with threaded replies and full Postgres history.",
   },
   {
     index: "02",
-    title: "Task board",
-    body: "Track planned, active, blocked, and done tasks. Links block cycles and flag downstream risk.",
+    title: "DAG task board",
+    body: "Track planned, active, blocked, and done work. Dependency links reject cycles and highlight downstream risk.",
   },
   {
     index: "03",
-    title: "Review before changes",
-    body: "AI drafts go to Inbox as pending suggestions. Nothing changes until a Member or Admin approves it.",
+    title: "Multi-step Inbox diffs",
+    body: "AI drafts land in Inbox as inspectable single or multi-step diffs. Nothing mutates state until human approval.",
   },
   {
     index: "04",
-    title: "Shared documents",
-    body: "Paste briefs or meeting notes and search across documents and channel messages.",
+    title: "CRDT Doc Studio & RAG",
+    body: "Co-edit docs in real time with Yjs snapshots and hybrid pgvector + lexical search with section citations.",
   },
   {
     index: "05",
-    title: "Bring your own key",
-    body: "Use Gemini, OpenAI, Anthropic, or Ollama. Keys are encrypted at rest with AES-256-GCM.",
+    title: "Encrypted BYOK & OIDC",
+    body: "Connect Gemini, OpenAI, Anthropic, or Ollama with AES-256-GCM key storage, TOTP 2FA, OIDC SSO, and SCIM.",
   },
   {
     index: "06",
-    title: "Activity",
-    body: "See workspace actions, approvals, and key changes in one append-only Postgres table.",
+    title: "Verified media & audit",
+    body: "Presigned S3/R2 uploads, SHA-256 deduplication, scan status gates, and an append-only workspace audit log.",
   },
 ];
 
@@ -70,32 +71,32 @@ export default function Home() {
       </div>
 
       <main className="relative z-10 w-full flex-1">
-        <section className="mx-auto flex max-w-5xl flex-col items-center px-6 pt-16 pb-20 sm:pt-24 sm:pb-24">
-          <article className="wave-glass-card relative flex w-full max-w-[680px] flex-col gap-10 p-8 sm:p-12">
+        <section className="mx-auto flex max-w-5xl flex-col items-center px-6 pt-14 pb-12 sm:pt-20 sm:pb-14">
+          <article className="wave-glass-card relative flex w-full max-w-[740px] flex-col gap-8 p-8 sm:p-11">
             <div className="flex items-center justify-between gap-4 text-[12px] font-semibold tracking-[0.06em] uppercase" style={{ color: "var(--muted)" }}>
               <span>Meridian · Open Source</span>
-              <span>Self-hosted</span>
+              <span>Self-hosted collaborative workspace</span>
             </div>
 
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4">
               <h1
-                className="text-balance text-[38px] font-bold leading-[1.04] tracking-[-0.04em] sm:text-[58px]"
+                className="text-balance text-[36px] font-bold leading-[1.05] tracking-[-0.04em] sm:text-[54px]"
                 style={{ color: "var(--ink)" }}
               >
-                A simple team workspace you can self-host.
+                Channels, CRDT docs, and reviewed AI diffs in one place.
               </h1>
               <p
-                className="max-w-lg text-pretty text-[15.5px] leading-[1.6] sm:text-[17px]"
+                className="max-w-xl text-pretty text-[15.5px] leading-[1.6] sm:text-[17px]"
                 style={{ color: "var(--landing-copy)" }}
               >
-                Channels, tasks, documents, and an inbox for reviewing AI drafts before they touch your board.
+                A self-hosted workspace combining real-time team chat, collaborative documents, hybrid search citations, and a human-in-the-loop Inbox before any task or doc changes.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <div className="flex flex-wrap items-center gap-3">
                 <Link href="/login" className="button button-primary">
-                  {demoMode ? "Try demo" : "Sign in"}
+                  {demoMode ? "Try live sandbox" : "Sign in"}
                 </Link>
                 <a
                   href="https://github.com/uxsh/meridian"
@@ -113,11 +114,13 @@ export default function Home() {
           </article>
 
           {demoMode && (
-            <p className="mt-5 text-center text-[12.5px]" style={{ color: "var(--muted)" }}>
-              Running in demo mode: sample data resets in memory and API keys are not saved.
+            <p className="mt-4 text-center text-[12.5px]" style={{ color: "var(--muted)" }}>
+              Running in sandbox mode: sample data resets in memory and API keys are never persisted.
             </p>
           )}
         </section>
+
+        <LandingShowcase demoMode={demoMode} />
 
         <section className="mx-auto max-w-5xl px-6 pb-20">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

@@ -1,6 +1,6 @@
+import { GoogleGenAI } from "@google/genai";
 import { AiProviderType, EngineUsed, RiskState, TaskStatus } from "@prisma/client";
 import {
-  DEFAULT_PROVIDER_MODELS,
   SYSTEM_PROPOSAL_INSTRUCTION,
   SYSTEM_SUMMARY_INSTRUCTION,
   buildFallbackDraft,
@@ -15,16 +15,13 @@ import {
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 
-const GEMINI_API_BASE =
-  "https://generativelanguage.googleapis.com/v1beta/models";
-const MODEL_LIST_TIMEOUT_MS = 2_500;
-const GENERATION_TIMEOUT_MS = 8_000;
-const TEST_TIMEOUT_MS = 5_000;
 const MODEL_CACHE_TTL_MS = 30 * 60 * 1_000;
+const PROHIBITED_GEMINI_MODEL_RE = /^(?:gemini-1\.5-|gemini-2\.0-|gemini-pro$)/i;
 
 const modelCollator = new Intl.Collator("en", {
   numeric: true,
@@ -42,101 +39,122 @@ export function clearGeminiModelCache(): void {
 }
 
 const geminiResponseSchema = {
-  type: "OBJECT",
+  type: "object",
   properties: {
     type: {
-      type: "STRING",
+      type: "string",
       enum: [
         "CREATE_TASK",
         "UPDATE_TASK_STATUS",
         "ADD_DEPENDENCY",
         "REASSIGN_OWNER",
         "FLAG_RISK",
+        "MULTI_STEP_PLAN",
       ],
     },
     citations: {
-      type: "ARRAY",
+      type: "array",
       items: {
-        type: "OBJECT",
+        type: "object",
         properties: {
-          documentId: { type: "STRING" },
-          chunkId: { type: "STRING" },
-          quote: { type: "STRING" },
+          documentId: { type: "string" },
+          chunkId: { type: "string" },
+          quote: { type: "string" },
         },
         required: ["documentId", "chunkId", "quote"],
       },
     },
-    rationale: { type: "STRING" },
-    idempotencyKey: { type: "STRING" },
-    title: { type: "STRING" },
-    description: { type: "STRING" },
-    projectId: { type: "STRING" },
-    ownerId: { type: "STRING" },
-    dueAt: { type: "STRING" },
-    taskId: { type: "STRING" },
-    status: { type: "STRING", enum: Object.values(TaskStatus) },
-    expectedVersion: { type: "INTEGER" },
-    blockerTaskId: { type: "STRING" },
-    blockedTaskId: { type: "STRING" },
-    riskState: { type: "STRING", enum: Object.values(RiskState) },
+    rationale: { type: "string" },
+    idempotencyKey: { type: "string" },
+    title: { type: "string" },
+    description: { type: "string" },
+    summary: { type: "string" },
+    projectId: { type: "string" },
+    ownerId: { type: "string" },
+    dueAt: { type: "string" },
+    taskId: { type: "string" },
+    status: { type: "string", enum: Object.values(TaskStatus) },
+    expectedVersion: { type: "integer" },
+    blockerTaskId: { type: "string" },
+    blockedTaskId: { type: "string" },
+    riskState: { type: "string", enum: Object.values(RiskState) },
+    steps: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          status: { type: "string", enum: ["PENDING", "APPROVED", "REJECTED"] },
+          type: {
+            type: "string",
+            enum: [
+              "CREATE_TASK",
+              "UPDATE_TASK_STATUS",
+              "ADD_DEPENDENCY",
+              "REASSIGN_OWNER",
+              "FLAG_RISK",
+              "DRAFT_DOCUMENT_SECTION",
+            ],
+          },
+          title: { type: "string" },
+          description: { type: "string" },
+          sectionTitle: { type: "string" },
+          content: { type: "string" },
+        },
+        required: ["id", "type"],
+      },
+    },
   },
   required: ["type", "citations", "rationale", "idempotencyKey"],
 };
 
 function normalizeModelName(value: string): string | null {
   const name = value.startsWith("models/") ? value.slice("models/".length) : value;
-  return /^[A-Za-z0-9._-]+$/.test(name) ? name : null;
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) return null;
+  if (PROHIBITED_GEMINI_MODEL_RE.test(name)) return null;
+  return name;
 }
 
 function rankModels(models: string[]): string[] {
   const stable = models.filter(
-    (name) => !/(?:preview|experimental|(?:^|[-.])exp(?:$|[-.]))/i.test(name),
+    (name) =>
+      !/(?:preview|experimental|(?:^|[-.])exp(?:$|[-.])|embedding|tts|transcribe|image|lyria|omni|genie|decision)/i.test(
+        name,
+      ),
   );
   const candidates = stable.length > 0 ? stable : models;
   return [...new Set(candidates)].sort((left, right) => {
-    const leftRank = left.toLowerCase().includes("flash") ? 0 : 1;
-    const rightRank = right.toLowerCase().includes("flash") ? 0 : 1;
+    const leftRank = /flash|helium/i.test(left) ? 0 : 1;
+    const rightRank = /flash|helium/i.test(right) ? 0 : 1;
     return leftRank - rightRank || modelCollator.compare(right, left);
   });
 }
 
-function modelIsUnavailable(status: number, responseBody: string): boolean {
-  if (status === 404 || status === 410) return true;
-  return (
-    status === 400 &&
-    /model.{0,40}(not found|not available|unsupported|retired)|(?:not found|not available|unsupported|retired).{0,40}model/i.test(
-      responseBody,
-    )
-  );
+function createClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+  });
 }
 
-function extractGeminiText(value: unknown): string | null {
-  if (!isRecord(value) || !Array.isArray(value.candidates) || value.candidates.length === 0) {
-    return null;
-  }
-  const first: unknown = value.candidates[0];
-  if (!isRecord(first) || !isRecord(first.content) || !Array.isArray(first.content.parts)) {
-    return null;
-  }
-  const part = first.content.parts.find(
-    (candidate): candidate is { text: string } =>
-      isRecord(candidate) && typeof candidate.text === "string",
-  );
-  return part?.text ?? null;
-}
-
-function extractGeminiUsage(value: unknown): AiTokenUsage | undefined {
-  if (!isRecord(value) || !isRecord(value.usageMetadata)) return undefined;
-  const meta = value.usageMetadata;
+function extractInteractionUsage(interaction: unknown): AiTokenUsage | undefined {
+  if (!isRecord(interaction) || !isRecord(interaction.usage)) return undefined;
+  const usage = interaction.usage;
   const promptTokens =
-    typeof meta.promptTokenCount === "number" ? meta.promptTokenCount : undefined;
+    typeof usage.total_input_tokens === "number"
+      ? usage.total_input_tokens
+      : typeof usage.input_tokens === "number"
+        ? usage.input_tokens
+        : undefined;
   const completionTokens =
-    typeof meta.candidatesTokenCount === "number"
-      ? meta.candidatesTokenCount
-      : undefined;
+    typeof usage.total_output_tokens === "number"
+      ? usage.total_output_tokens
+      : typeof usage.output_tokens === "number"
+        ? usage.output_tokens
+        : undefined;
   const totalTokens =
-    typeof meta.totalTokenCount === "number"
-      ? meta.totalTokenCount
+    typeof usage.total_tokens === "number"
+      ? usage.total_tokens
       : promptTokens !== undefined || completionTokens !== undefined
         ? (promptTokens ?? 0) + (completionTokens ?? 0)
         : undefined;
@@ -163,29 +181,25 @@ async function discoverGeminiModels(
     return modelCache.models;
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), MODEL_LIST_TIMEOUT_MS);
   try {
-    const response = await fetch(`${GEMINI_API_BASE}?pageSize=100`, {
-      headers: { "x-goog-api-key": apiKey },
-      signal: controller.signal,
-    });
-    if (!response.ok) return [];
-
-    const body: unknown = await response.json();
-    if (!isRecord(body) || !Array.isArray(body.models)) return [];
-    const models = body.models.flatMap((entry): string[] => {
-      if (!isRecord(entry) || typeof entry.name !== "string") return [];
+    const ai = createClient(apiKey);
+    const pager = await ai.models.list({ config: { pageSize: 100 } });
+    const discovered: string[] = [];
+    for await (const entry of pager) {
+      if (!entry || typeof entry.name !== "string") continue;
+      const methods = entry.supportedActions;
       if (
-        !Array.isArray(entry.supportedGenerationMethods) ||
-        !entry.supportedGenerationMethods.includes("generateContent")
+        Array.isArray(methods) &&
+        methods.length > 0 &&
+        !methods.includes("generateContent") &&
+        !methods.includes("createInteraction")
       ) {
-        return [];
+        continue;
       }
       const name = normalizeModelName(entry.name);
-      return name ? [name] : [];
-    });
-    const ranked = rankModels(models);
+      if (name) discovered.push(name);
+    }
+    const ranked = rankModels(discovered);
     if (ranked.length > 0) {
       modelCache = {
         apiKey,
@@ -200,8 +214,6 @@ async function discoverGeminiModels(
       requestId,
     });
     return [];
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -213,31 +225,33 @@ export class GeminiProvider implements AiProvider {
 
   constructor(options: { apiKey: string; model?: string | null }) {
     this.apiKey = options.apiKey;
-    const normalized = options.model ? normalizeModelName(options.model.trim()) : null;
+    const configured =
+      options.model?.trim() || process.env.GEMINI_MODEL?.trim() || "";
+    const normalized = configured ? normalizeModelName(configured) : null;
     this.preferredModel = normalized;
-    this.modelName = normalized ?? DEFAULT_PROVIDER_MODELS[AiProviderType.GEMINI];
+    this.modelName = normalized ?? "";
   }
 
   private async resolveCandidates(requestId?: string): Promise<string[]> {
-    const discovered = await discoverGeminiModels(this.apiKey, requestId);
-    let candidates =
-      discovered.length > 0
-        ? [...discovered]
-        : [this.preferredModel, DEFAULT_PROVIDER_MODELS[AiProviderType.GEMINI]].filter(
-            (model): model is string => model !== null,
-          );
-    if (this.preferredModel && candidates.includes(this.preferredModel)) {
-      candidates = [
+    if (this.preferredModel) {
+      const discovered = await discoverGeminiModels(this.apiKey, requestId);
+      return [
         this.preferredModel,
-        ...candidates.filter((model) => model !== this.preferredModel),
+        ...discovered.filter((m) => m !== this.preferredModel),
       ];
     }
-    return candidates;
+    const discovered = await discoverGeminiModels(this.apiKey, requestId);
+    return discovered;
   }
 
   async generateProposal(input: GenerateProposalInput): Promise<ProposalDraft> {
     const startedAt = Date.now();
     const candidates = await this.resolveCandidates(input.requestId);
+    if (candidates.length === 0) {
+      return buildFallbackDraft(input, startedAt);
+    }
+
+    const ai = createClient(this.apiKey);
     const attempted = new Set<string>();
 
     while (candidates.length > 0 && attempted.size < 3) {
@@ -245,88 +259,51 @@ export class GeminiProvider implements AiProvider {
       if (!model || attempted.has(model)) continue;
       attempted.add(model);
 
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
       try {
-        const response = await fetch(
-          `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-goog-api-key": this.apiKey,
-            },
-            signal: controller.signal,
-            body: JSON.stringify({
-              systemInstruction: {
-                parts: [{ text: SYSTEM_PROPOSAL_INSTRUCTION }],
-              },
-              contents: [
-                {
-                  role: "user",
-                  parts: [{ text: buildProposalUserPrompt(input) }],
-                },
-              ],
-              generationConfig: {
-                responseMimeType: "application/json",
-                responseSchema: geminiResponseSchema,
-              },
-            }),
+        const interaction = await ai.interactions.create({
+          model,
+          input: buildProposalUserPrompt(input),
+          system_instruction: SYSTEM_PROPOSAL_INSTRUCTION,
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: geminiResponseSchema,
           },
-        );
-        if (!response.ok) {
-          const responseBody = await response.text();
-          if (modelIsUnavailable(response.status, responseBody)) {
-            modelCache = null;
-            const refreshed = await discoverGeminiModels(
-              this.apiKey,
-              input.requestId,
-              true,
-            );
-            candidates.push(
-              ...refreshed.filter(
-                (available) =>
-                  !attempted.has(available) && !candidates.includes(available),
-              ),
-            );
-            console.warn("Gemini model unavailable; trying another supported model", {
-              model,
-              status: response.status,
-              requestId: input.requestId,
-            });
-            continue;
-          }
-          if (response.status !== 429) {
-            console.warn("Gemini proposal generation returned a non-success status", {
-              model,
-              status: response.status,
-              requestId: input.requestId,
-            });
-          }
-          return buildFallbackDraft(input, startedAt);
-        }
-        const body: unknown = await response.json();
-        const text = extractGeminiText(body);
-        if (!text) throw new Error("Gemini response did not contain proposal JSON");
+        });
+        const text = interaction.output_text?.trim();
+        if (!text) throw new Error("Gemini interaction did not return output_text");
         const payload = parseValidatedProposal(text, input.idempotencyKey);
         return {
           payload,
           engineUsed: EngineUsed.GEMINI,
           model,
           latencyMs: Date.now() - startedAt,
-          usage: extractGeminiUsage(body),
+          usage: extractInteractionUsage(interaction),
         };
       } catch (error) {
-        if (!(error instanceof Error && error.name === "AbortError")) {
-          console.warn("Gemini proposal generation fell back to deterministic mode", {
-            model,
-            reason: error instanceof Error ? error.name : "unknown error",
-            requestId: input.requestId,
-          });
+        const msg = error instanceof Error ? error.message : "";
+        if (/not found|unsupported|404/i.test(msg)) {
+          modelCache = null;
+          const refreshed = await discoverGeminiModels(
+            this.apiKey,
+            input.requestId,
+            true,
+          );
+          candidates.push(
+            ...refreshed.filter(
+              (available) =>
+                !attempted.has(available) && !candidates.includes(available),
+            ),
+          );
+          continue;
         }
+        console.warn("Gemini proposal generation fell back to deterministic mode", {
+          model,
+          reason: error instanceof Error ? error.name : "unknown error",
+          requestId: input.requestId,
+        });
         return buildFallbackDraft(input, startedAt);
-      } finally {
-        clearTimeout(timeout);
       }
     }
     return buildFallbackDraft(input, startedAt);
@@ -337,42 +314,22 @@ export class GeminiProvider implements AiProvider {
   ): Promise<SummarizeThreadResult> {
     if (messages.length === 0) return { text: buildFallbackSummary(messages) };
     const candidates = await this.resolveCandidates();
-    const model = candidates[0] ?? this.modelName;
+    const model = candidates[0];
+    if (!model) return { text: buildFallbackSummary(messages) };
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
     try {
-      const response = await fetch(
-        `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-goog-api-key": this.apiKey,
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: SYSTEM_SUMMARY_INSTRUCTION }],
-            },
-            contents: [
-              {
-                role: "user",
-                parts: [{ text: formatThreadTranscript(messages) }],
-              },
-            ],
-          }),
-        },
-      );
-      if (!response.ok) return { text: buildFallbackSummary(messages) };
-      const body: unknown = await response.json();
-      const text = extractGeminiText(body)?.trim();
+      const ai = createClient(this.apiKey);
+      const interaction = await ai.interactions.create({
+        model,
+        input: formatThreadTranscript(messages),
+        system_instruction: SYSTEM_SUMMARY_INSTRUCTION,
+        store: false,
+      });
+      const text = interaction.output_text?.trim();
       if (!text) return { text: buildFallbackSummary(messages) };
-      return { text, usage: extractGeminiUsage(body) };
+      return { text, usage: extractInteractionUsage(interaction) };
     } catch {
       return { text: buildFallbackSummary(messages) };
-    } finally {
-      clearTimeout(timeout);
     }
   }
 
@@ -381,21 +338,65 @@ export class GeminiProvider implements AiProvider {
     return result.text;
   }
 
+  async *summarizeThreadStream(
+    messages: ThreadMessageInput[],
+  ): AsyncGenerator<StreamChunk> {
+    if (messages.length === 0) {
+      yield { delta: buildFallbackSummary(messages), done: true };
+      return;
+    }
+    const candidates = await this.resolveCandidates();
+    const model = candidates[0];
+    if (!model) {
+      yield { delta: buildFallbackSummary(messages), done: true, model: "deterministic-v1" };
+      return;
+    }
+
+    try {
+      const ai = createClient(this.apiKey);
+      const stream = await ai.interactions.create({
+        model,
+        input: formatThreadTranscript(messages),
+        system_instruction: SYSTEM_SUMMARY_INSTRUCTION,
+        store: false,
+        stream: true,
+      });
+
+      let emitted = false;
+      let usage: AiTokenUsage | undefined;
+      for await (const event of stream) {
+        if (
+          event.event_type === "step.delta" &&
+          event.delta?.type === "text" &&
+          typeof event.delta.text === "string" &&
+          event.delta.text.length > 0
+        ) {
+          emitted = true;
+          yield { delta: event.delta.text, model };
+        } else if (event.event_type === "interaction.completed") {
+          usage = extractInteractionUsage(event.interaction);
+        }
+      }
+      if (!emitted) {
+        yield { delta: buildFallbackSummary(messages), done: true, model };
+      } else {
+        yield { delta: "", done: true, usage, model };
+      }
+    } catch {
+      yield { delta: buildFallbackSummary(messages), done: true, model };
+    }
+  }
+
   async testConnection(): Promise<ConnectionTestResult> {
     const startedAt = Date.now();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
     try {
-      const response = await fetch(`${GEMINI_API_BASE}?pageSize=10`, {
-        headers: { "x-goog-api-key": this.apiKey },
-        signal: controller.signal,
-      });
+      const models = await discoverGeminiModels(this.apiKey, undefined, true);
       const latencyMs = Date.now() - startedAt;
-      if (!response.ok) {
+      if (models.length === 0 && !this.preferredModel) {
         return {
           ok: false,
           latencyMs,
-          error: `Gemini returned HTTP ${response.status}`,
+          error: "No supported Gemini models returned for this API key",
         };
       }
       return { ok: true, latencyMs };
@@ -405,8 +406,6 @@ export class GeminiProvider implements AiProvider {
         latencyMs: Date.now() - startedAt,
         error: safeErrorMessage(error, this.apiKey),
       };
-    } finally {
-      clearTimeout(timeout);
     }
   }
 }

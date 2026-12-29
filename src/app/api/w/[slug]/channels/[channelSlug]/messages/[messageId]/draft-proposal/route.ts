@@ -24,6 +24,16 @@ export async function POST(request: Request, context: RouteContext) {
       throw new HttpError(429, "Thread AI rate limit exceeded");
     }
 
+    let multiStep = false;
+    if (request.headers.get("content-length") !== "0") {
+      try {
+        const body = (await request.json()) as { multiStep?: boolean };
+        multiStep = Boolean(body?.multiStep);
+      } catch {
+        multiStep = false;
+      }
+    }
+
     const channel = await getAccessibleChannel(workspace.id, channelSlug, user.id);
 
     const root = await prisma.message.findFirst({
@@ -59,9 +69,11 @@ export async function POST(request: Request, context: RouteContext) {
     // Always creates a PENDING proposal for human approval in /inbox; never mutates tasks directly.
     const proposal = await createProposal({
       workspaceId: workspace.id,
+      userId: user.id,
       prompt,
       idempotencyKey: `thread-${root.id}-${randomUUID().slice(0, 8)}`,
       requestId,
+      multiStep,
     });
 
     return Response.json({ proposal }, { status: 201 });

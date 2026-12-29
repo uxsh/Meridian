@@ -45,6 +45,18 @@ export type WorkspaceEventPayload = {
     isAnnouncement?: boolean;
     readOnlyForViewers?: boolean;
   };
+  documentUpdate?: {
+    documentId: string;
+    docVersion: number;
+    updateBase64: string;
+    content: string;
+    actorId: string;
+  };
+  documentScan?: {
+    documentId: string;
+    scanStatus: string;
+    thumbnailKey: string | null;
+  };
 };
 
 type EventListener = (event: WorkspaceEventPayload) => void;

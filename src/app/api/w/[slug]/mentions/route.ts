@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { apiHandler } from "@/lib/api";
 import { listAccessibleChannelIds } from "@/lib/channel-access";
+import {
+  buildKeysetFilter,
+  decodeKeysetCursor,
+  parseLimitParam,
+  slicePaginatedDesc,
+} from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspace } from "@/lib/tenant";
 
@@ -17,10 +23,19 @@ export async function GET(request: Request, context: RouteContext) {
     const { user, workspace } = await requireWorkspace(slug);
     const accessibleIds = await listAccessibleChannelIds(workspace.id, user.id);
 
+    const url = new URL(request.url);
+    const cursor = decodeKeysetCursor(url.searchParams.get("cursor"));
+    const limit = parseLimitParam(url.searchParams.get("limit"), 40, 100);
+    const keysetWhere = buildKeysetFilter(cursor, "before");
+
     const rows = await prisma.messageMention.findMany({
-      where: { workspaceId: workspace.id, userId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 100,
+      where: {
+        workspaceId: workspace.id,
+        userId: user.id,
+        ...(keysetWhere ?? {}),
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
       include: {
         message: {
           include: {
@@ -31,7 +46,9 @@ export async function GET(request: Request, context: RouteContext) {
       },
     });
 
-    const mentions = rows
+    const paginated = slicePaginatedDesc(rows, limit);
+
+    const mentions = paginated.items
       .filter((row) => row.message && !row.message.deletedAt && accessibleIds.has(row.channelId))
       .map((row) => ({
         id: row.id,
@@ -47,8 +64,21 @@ export async function GET(request: Request, context: RouteContext) {
         parentId: row.message.parentId,
       }));
 
-    const unreadCount = mentions.filter((m) => !m.readAt).length;
-    return Response.json({ mentions, unreadCount });
+    const unreadCount = await prisma.messageMention.count({
+      where: {
+        workspaceId: workspace.id,
+        userId: user.id,
+        readAt: null,
+        channelId: { in: [...accessibleIds] },
+      },
+    });
+
+    return Response.json({
+      mentions,
+      unreadCount,
+      hasMore: paginated.hasMore,
+      nextCursor: paginated.nextCursor,
+    });
   });
 }
 

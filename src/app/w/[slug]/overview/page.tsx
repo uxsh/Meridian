@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { TaskStatus } from "@prisma/client";
 import { OverviewDisclosure, OverviewTaskPreview } from "@/app/components/overview-disclosure";
+import { OverviewQuickFlows } from "@/app/components/overview-quick-flows";
 import { HttpError } from "@/lib/errors";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 import { prisma } from "@/lib/prisma";
@@ -147,7 +148,7 @@ export default async function OverviewPage({ params }: Props) {
           <div>
             <p className="eyebrow">WORKSPACE</p>
             <h1>Overview</h1>
-            <p>Start with what matters right now. Expand details whenever you need them.</p>
+            <p>Jump straight into hybrid search, collaborative docs, or pending approval diffs.</p>
           </div>
           <Link href={`/w/${slug}/board`} className="button button-primary">
             Open board
@@ -181,6 +182,12 @@ export default async function OverviewPage({ params }: Props) {
           </Link>
         </section>
 
+        <OverviewQuickFlows
+          slug={slug}
+          pendingProposals={pendingProposals}
+          documentCount={documentCount}
+        />
+
         {pendingProposals > 0 && (() => {
           const firstPayload =
             pendingItems[0]?.payload && typeof pendingItems[0].payload === "object"
@@ -197,10 +204,10 @@ export default async function OverviewPage({ params }: Props) {
               aria-label="Pending review"
             >
               <div className="pending-review-items">
-                <span className="pill pill-risk tabular">
-                  <span className="pill-dot" aria-hidden="true" />
+                <span className="status-label risk tabular">
                   {pendingProposals} pending review
                 </span>
+                <span aria-hidden="true" style={{ color: "var(--muted)" }}>·</span>
                 <span className="pending-review-title">{firstTitle}</span>
               </div>
               <Link href={`/w/${slug}/inbox`} className="small-button">

@@ -1,12 +1,22 @@
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
+import { reindexWorkspaceEmbeddings } from "@/lib/ingestion";
 import { prisma } from "@/lib/prisma";
+
+export type MeridianJobType =
+  | "SCAN"
+  | "REINDEX_WORKSPACE_EMBEDDINGS"
+  | "INDEX_DOCUMENT_CRDT"
+  | "SCAN_AND_THUMBNAIL"
+  | "DELIVER_WEBHOOK";
 
 export type MeridianJob = {
   workspaceId: string;
-  jobType: "SCAN";
+  jobType: MeridianJobType;
   payload: Record<string, string>;
   requestId: string;
+  jobId?: string;
+  delayMs?: number;
 };
 
 const localJobs: MeridianJob[] = [];
@@ -40,6 +50,11 @@ export async function enqueue(job: MeridianJob): Promise<void> {
         await queueConnection.connect();
       }
       await queue.add(job.jobType, job, {
+        jobId: job.jobId,
+        delay: job.delayMs,
+        ...(job.jobType === "DELIVER_WEBHOOK"
+          ? { attempts: 5, backoff: { type: "exponential", delay: 2_000 } }
+          : {}),
         removeOnComplete: 100,
         removeOnFail: 500,
       });
@@ -58,22 +73,68 @@ export async function enqueue(job: MeridianJob): Promise<void> {
 }
 
 export async function processJob(job: MeridianJob): Promise<void> {
-  const documentId = job.payload.documentId;
-  if (!documentId) throw new Error("SCAN job is missing documentId");
-  const document = await prisma.workspaceDocument.findFirst({
-    where: { id: documentId, workspaceId: job.workspaceId },
-    select: { id: true },
-  });
-  if (!document) return;
-  await prisma.auditEvent.create({
-    data: {
-      workspaceId: job.workspaceId,
-      actorType: "SYSTEM",
-      requestId: job.requestId,
-      action: "DOCUMENT_SCAN_COMPLETED",
-      afterJson: { documentId },
-    },
-  });
+  switch (job.jobType) {
+    case "SCAN":
+    case "SCAN_AND_THUMBNAIL": {
+      const documentId = job.payload.documentId;
+      if (!documentId) throw new Error(`${job.jobType} job is missing documentId`);
+      const { scanAndThumbnailDocument } = await import("@/lib/media-scan");
+      await scanAndThumbnailDocument(job.workspaceId, documentId, job.requestId);
+      return;
+    }
+    case "REINDEX_WORKSPACE_EMBEDDINGS": {
+      const result = await reindexWorkspaceEmbeddings(job.workspaceId);
+      await prisma.auditEvent.create({
+        data: {
+          workspaceId: job.workspaceId,
+          actorType: "SYSTEM",
+          requestId: job.requestId,
+          action: "WORKSPACE_EMBEDDINGS_REINDEXED",
+          afterJson: result,
+        },
+      });
+      return;
+    }
+    case "INDEX_DOCUMENT_CRDT": {
+      const documentId = job.payload.documentId;
+      const expectedVersion = Number.parseInt(job.payload.docVersion ?? "0", 10);
+      if (!documentId || !Number.isFinite(expectedVersion) || expectedVersion <= 0) {
+        return;
+      }
+      const { indexDocumentCrdtAtVersion } = await import("@/lib/crdt");
+      const res = await indexDocumentCrdtAtVersion(
+        job.workspaceId,
+        documentId,
+        expectedVersion,
+      );
+      if (!res.skipped) {
+        await prisma.auditEvent.create({
+          data: {
+            workspaceId: job.workspaceId,
+            actorType: "SYSTEM",
+            requestId: job.requestId,
+            action: "DOCUMENT_CRDT_INDEXED",
+            afterJson: {
+              documentId,
+              docVersion: expectedVersion,
+              chunksWritten: res.chunksWritten ?? 0,
+            },
+          },
+        });
+      }
+      return;
+    }
+    case "DELIVER_WEBHOOK": {
+      const deliveryId = job.payload.deliveryId;
+      if (!deliveryId) return;
+      const { executeWebhookDelivery } = await import("@/lib/webhooks");
+      const outcome = await executeWebhookDelivery(deliveryId, job.requestId);
+      if (outcome.status === "FAILED" && process.env.REDIS_URL?.trim()) {
+        throw new Error(outcome.errorMessage ?? "Webhook delivery failed");
+      }
+      return;
+    }
+  }
 }
 
 async function processLocalQueue(): Promise<void> {
@@ -87,6 +148,7 @@ async function processLocalQueue(): Promise<void> {
         console.error("In-process queue job failed", {
           requestId: job.requestId,
           workspaceId: job.workspaceId,
+          jobType: job.jobType,
           error,
         });
       }

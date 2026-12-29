@@ -4,16 +4,31 @@ import { z } from "zod";
 import { apiHandler } from "@/lib/api";
 import { MAX_UPLOAD_BYTES, validateUploadedFile } from "@/lib/documents";
 import { HttpError } from "@/lib/errors";
-import { splitDocumentContent } from "@/lib/ingestion";
+import { chunkDocumentWithMetadata } from "@/lib/ingestion";
+import { scanBufferForThreats } from "@/lib/media-scan";
 import { extractPdfText } from "@/lib/pdf";
 import { prisma } from "@/lib/prisma";
 import { enqueue } from "@/lib/queue";
 import { checkWorkspaceLimitAsync } from "@/lib/rate-limit";
+import {
+  activeStorageProvider,
+  buildStorageKey,
+  getObject,
+  putObject,
+} from "@/lib/storage";
 import { requireRole } from "@/lib/tenant";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
 const kindSchema = z.nativeEnum(DocumentKind).catch(DocumentKind.LAUNCH_BRIEF);
+
+const finalizeSchema = z.object({
+  storageKey: z.string().trim().min(5).max(500),
+  fileName: z.string().trim().min(1).max(180),
+  title: z.string().trim().max(180).optional(),
+  kind: kindSchema.optional(),
+  notes: z.string().trim().max(4000).optional(),
+});
 
 export async function POST(request: Request, context: RouteContext) {
   return apiHandler(request, async (requestId) => {
@@ -27,29 +42,81 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const contentType = request.headers.get("content-type") ?? "";
-    if (!contentType.toLowerCase().includes("multipart/form-data")) {
-      throw new HttpError(400, "Expected multipart/form-data upload");
+    let fileName = "";
+    let rawTitle = "";
+    let notes = "";
+    let kind: DocumentKind = DocumentKind.LAUNCH_BRIEF;
+    let bytes: Buffer;
+    let storageKey: string;
+    let storageProvider: "s3" | "sandbox";
+
+    if (contentType.toLowerCase().includes("application/json")) {
+      const body: unknown = await request.json();
+      const input = finalizeSchema.parse(body);
+      const expectedPrefix = `workspaces/${workspace.id}/documents/`;
+      if (!input.storageKey.startsWith(expectedPrefix)) {
+        throw new HttpError(403, "Invalid workspace storage key");
+      }
+      const stored = await getObject(input.storageKey);
+      if (!stored) {
+        throw new HttpError(404, "Uploaded object not found in storage");
+      }
+      if (stored.buffer.byteLength > MAX_UPLOAD_BYTES) {
+        throw new HttpError(413, "File exceeds the 5 MB upload limit.");
+      }
+      fileName = input.fileName;
+      rawTitle = input.title ?? "";
+      notes = input.notes ?? "";
+      kind = input.kind ?? DocumentKind.LAUNCH_BRIEF;
+      bytes = stored.buffer;
+      storageKey = input.storageKey;
+      storageProvider = activeStorageProvider();
+    } else if (contentType.toLowerCase().includes("multipart/form-data")) {
+      const formData = await request.formData();
+      const rawFile = formData.get("file");
+      if (!(rawFile instanceof File)) {
+        throw new HttpError(400, "Choose a file to upload.");
+      }
+      if (rawFile.size > MAX_UPLOAD_BYTES) {
+        throw new HttpError(413, "File exceeds the 5 MB upload limit.");
+      }
+      bytes = Buffer.from(await rawFile.arrayBuffer());
+      fileName = rawFile.name;
+      rawTitle = String(formData.get("title") ?? "").trim();
+      notes = String(formData.get("notes") ?? "").trim().slice(0, 4000);
+      kind = kindSchema.parse(formData.get("kind") ?? DocumentKind.LAUNCH_BRIEF);
+
+      const preValidated = validateUploadedFile(fileName, bytes);
+      if (!preValidated.ok) {
+        throw new HttpError(preValidated.status, preValidated.error);
+      }
+
+      const targetKey = buildStorageKey(workspace.id, "documents", preValidated.safeName);
+      const putRes = await putObject(targetKey, bytes, preValidated.mimeType);
+      storageKey = putRes.key;
+      storageProvider = putRes.provider;
+    } else {
+      throw new HttpError(400, "Expected multipart/form-data or JSON upload finalize");
     }
 
-    const formData = await request.formData();
-    const rawFile = formData.get("file");
-    if (!(rawFile instanceof File)) {
-      throw new HttpError(400, "Choose a file to upload.");
-    }
-    if (rawFile.size > MAX_UPLOAD_BYTES) {
-      throw new HttpError(413, "File exceeds the 5 MB upload limit.");
-    }
-
-    const bytes = Buffer.from(await rawFile.arrayBuffer());
-    const validated = validateUploadedFile(rawFile.name, bytes);
+    const validated = validateUploadedFile(fileName, bytes);
     if (!validated.ok) {
       throw new HttpError(validated.status, validated.error);
     }
 
-    const rawTitle = String(formData.get("title") ?? "").trim();
-    const notes = String(formData.get("notes") ?? "").trim().slice(0, 4000);
-    const kind = kindSchema.parse(formData.get("kind") ?? DocumentKind.LAUNCH_BRIEF);
-    const defaultTitle = validated.safeName.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+    const quickScan = scanBufferForThreats(
+      validated.safeName,
+      validated.mimeType,
+      bytes,
+    );
+    if (quickScan.status === "QUARANTINED") {
+      throw new HttpError(400, `Upload rejected: ${quickScan.detail}`);
+    }
+
+    const defaultTitle = validated.safeName
+      .replace(/\.[^.]+$/, "")
+      .replace(/[-_]+/g, " ")
+      .trim();
     const title = (rawTitle || defaultTitle || validated.safeName).slice(0, 180);
 
     const contentHash = createHash("sha256").update(bytes).digest("hex");
@@ -69,8 +136,7 @@ export async function POST(request: Request, context: RouteContext) {
       .filter(Boolean)
       .join("\n\n");
 
-    const chunks = splitDocumentContent(chunkSource);
-    const fileData = bytes.toString("base64");
+    const chunks = chunkDocumentWithMetadata(chunkSource);
 
     const outcome = await prisma.$transaction(async (tx) => {
       const existing = await tx.workspaceDocument.findUnique({
@@ -88,6 +154,10 @@ export async function POST(request: Request, context: RouteContext) {
           mimeType: true,
           fileSize: true,
           contentHash: true,
+          docVersion: true,
+          indexingStatus: true,
+          scanStatus: true,
+          thumbnailKey: true,
           createdAt: true,
         },
       });
@@ -101,13 +171,20 @@ export async function POST(request: Request, context: RouteContext) {
           fileName: validated.safeName,
           mimeType: validated.mimeType,
           fileSize: bytes.byteLength,
-          fileData,
+          fileData: null,
+          storageKey,
+          storageProvider,
+          scanStatus: "PENDING",
+          collaborativeContent: extractedText || chunkSource,
           contentHash,
           chunks: {
-            create: chunks.map((content, ordinal) => ({
-              ordinal,
-              content,
-              searchText: content.toLowerCase(),
+            create: chunks.map((chunk) => ({
+              ordinal: chunk.ordinal,
+              content: chunk.content,
+              searchText: chunk.searchText,
+              sectionTitle: chunk.sectionTitle,
+              headingPath: chunk.headingPath ? [chunk.headingPath] : [],
+              tokenCount: chunk.tokenCount,
             })),
           },
         },
@@ -119,6 +196,10 @@ export async function POST(request: Request, context: RouteContext) {
           mimeType: true,
           fileSize: true,
           contentHash: true,
+          docVersion: true,
+          indexingStatus: true,
+          scanStatus: true,
+          thumbnailKey: true,
           createdAt: true,
         },
       });
@@ -135,6 +216,7 @@ export async function POST(request: Request, context: RouteContext) {
             fileName: validated.safeName,
             mimeType: validated.mimeType,
             fileSize: bytes.byteLength,
+            storageProvider,
           },
         },
       });
@@ -145,7 +227,7 @@ export async function POST(request: Request, context: RouteContext) {
     if (!outcome.duplicate) {
       await enqueue({
         workspaceId: workspace.id,
-        jobType: "SCAN",
+        jobType: "SCAN_AND_THUMBNAIL",
         payload: { documentId: outcome.document.id },
         requestId,
       });

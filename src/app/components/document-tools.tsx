@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/app/components/toast-provider";
 import { formatDate } from "@/lib/format-date";
 import { useFocusTrap } from "@/app/components/use-focus-trap";
+import { DocCollaborativeEditor } from "@/app/components/doc-collaborative-editor";
 import {
   ACCEPT_ATTRIBUTE,
   MAX_UPLOAD_BYTES,
@@ -22,6 +23,10 @@ export type SavedDocumentItem = {
   mimeType: string | null;
   fileSize: number | null;
   contentHash: string;
+  docVersion?: number;
+  indexingStatus?: string;
+  scanStatus?: string;
+  thumbnailKey?: string | null;
   chunkCount: number;
   createdAt: string;
 };
@@ -34,6 +39,8 @@ type Citation = {
   title: string;
   kind: string;
   quote: string;
+  sectionTitle?: string | null;
+  headingPath?: string | null;
 };
 
 type PreviewDoc = {
@@ -44,23 +51,46 @@ type PreviewDoc = {
   mimeType: string | null;
   fileSize: number | null;
   contentHash: string;
-  chunks: Array<{ id: string; ordinal: number; content: string }>;
+  docVersion?: number;
+  indexingStatus?: string;
+  scanStatus?: string;
+  chunks: Array<{
+    id: string;
+    ordinal: number;
+    content: string;
+    sectionTitle?: string | null;
+    headingPath?: string | null;
+  }>;
 };
+
+const QUICK_FILTERS = [
+  "in:#general",
+  "from:alex",
+  "kind:doc",
+  "kind:message",
+  "kind:saved",
+] as const;
 
 export function DocumentTools({
   slug,
   canEdit,
   initialDocuments,
+  initialSelectedDocId,
+  initialChunkId,
+  initialQuery,
 }: {
   slug: string;
   canEdit: boolean;
   initialDocuments: SavedDocumentItem[];
+  initialSelectedDocId?: string;
+  initialChunkId?: string;
+  initialQuery?: string;
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const addModalRef = useRef<HTMLDivElement | null>(null);
-  const previewModalRef = useRef<HTMLDivElement | null>(null);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [mode, setMode] = useState<"upload" | "paste">("upload");
@@ -71,17 +101,118 @@ export function DocumentTools({
   const [uploadNotes, setUploadNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState(initialQuery ?? "");
   const [results, setResults] = useState<Citation[]>([]);
   const [searchedQuery, setSearchedQuery] = useState("");
+  const [retrievalMode, setRetrievalMode] = useState<"hybrid_rrf" | "lexical_fallback" | null>(null);
+  const [searching, setSearching] = useState(false);
+
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const [documents, setDocuments] = useState<SavedDocumentItem[]>(initialDocuments);
   const [savedDocIds, setSavedDocIds] = useState<Set<string>>(() => new Set());
-  const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [activeDoc, setActiveDoc] = useState<PreviewDoc | null>(null);
+  const [activeLoading, setActiveLoading] = useState(
+    Boolean(initialSelectedDocId || initialDocuments[0]?.id),
+  );
+  const [embeddingWarning, setEmbeddingWarning] = useState<string | null>(null);
+  const [activeChunkId, setActiveChunkId] = useState<string | null>(initialChunkId ?? null);
+  const [highlightSnippet, setHighlightSnippet] = useState<string | undefined>(undefined);
+  const [jumpSignal, setJumpSignal] = useState(0);
 
   useFocusTrap(addModalRef, showAddModal, () => setShowAddModal(false));
-  useFocusTrap(previewModalRef, Boolean(previewDoc), () => setPreviewDoc(null));
+
+  const openDocumentInStudio = useCallback(
+    async (documentId: string, jumpToChunkId?: string, fallbackQuote?: string) => {
+      setActiveLoading(true);
+      setMessage("");
+      setIsError(false);
+      try {
+        const response = await fetch(`/api/w/${slug}/documents/${documentId}`);
+        const data = (await response.json()) as { document?: PreviewDoc; error?: string };
+        if (!response.ok || !data.document) {
+          setIsError(true);
+          setMessage(data.error ?? "Could not load document studio view.");
+          return;
+        }
+        setActiveDoc(data.document);
+        const matchedChunk = jumpToChunkId
+          ? data.document.chunks.find((c) => c.id === jumpToChunkId)
+          : undefined;
+        if (matchedChunk) {
+          setActiveChunkId(matchedChunk.id);
+          setHighlightSnippet(matchedChunk.content);
+          setJumpSignal((s) => s + 1);
+        } else if (fallbackQuote) {
+          setActiveChunkId(null);
+          setHighlightSnippet(fallbackQuote);
+          setJumpSignal((s) => s + 1);
+        } else {
+          setActiveChunkId(null);
+          setHighlightSnippet(undefined);
+        }
+      } catch {
+        setIsError(true);
+        setMessage("Could not load document studio view.");
+      } finally {
+        setActiveLoading(false);
+      }
+    },
+    [slug],
+  );
+
+  const runSearch = useCallback(
+    async (raw: string) => {
+      const q = raw.trim();
+      if (!q) return;
+      setSearching(true);
+      setMessage("");
+      setIsError(false);
+      setSearchedQuery(q);
+      try {
+        const response = await fetch(`/api/w/${slug}/search?q=${encodeURIComponent(q)}`);
+        const result = (await response.json()) as {
+          results?: Citation[];
+          retrievalMode?: "hybrid_rrf" | "lexical_fallback";
+          embeddingWarning?: string | null;
+          error?: string;
+        };
+        if (!response.ok) {
+          setIsError(true);
+          setMessage(result.error ?? "Search failed.");
+          return;
+        }
+        setResults(result.results ?? []);
+        setRetrievalMode(result.retrievalMode ?? null);
+        setEmbeddingWarning(result.embeddingWarning ?? null);
+        if ((result.results ?? []).length === 0) {
+          setMessage(`No matches found for "${q}".`);
+        }
+      } catch {
+        setIsError(true);
+        setMessage("Search service is unavailable.");
+      } finally {
+        setSearching(false);
+      }
+    },
+    [slug],
+  );
+
+  useEffect(() => {
+    const targetDocId = initialSelectedDocId || initialDocuments[0]?.id;
+    const timer = setTimeout(() => {
+      if (targetDocId) {
+        void openDocumentInStudio(targetDocId, initialChunkId);
+      }
+      if (initialQuery?.trim()) {
+        void runSearch(initialQuery);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+    // Only auto-open on initial mount / deep-link param changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSelectedDocId, initialChunkId, initialQuery, slug]);
 
   async function copyHash(hash: string) {
     try {
@@ -111,6 +242,16 @@ export function DocumentTools({
     } catch {
       pushToast("Could not update bookmark.", "error");
     }
+  }
+
+  function toggleFilterToken(token: string) {
+    const parts = searchQuery.trim().split(/\s+/).filter(Boolean);
+    const exists = parts.some((p) => p.toLowerCase() === token.toLowerCase());
+    const nextParts = exists
+      ? parts.filter((p) => p.toLowerCase() !== token.toLowerCase())
+      : [...parts, token];
+    setSearchQuery(nextParts.length > 0 ? `${nextParts.join(" ")} ` : "");
+    searchInputRef.current?.focus();
   }
 
   function pickFile(file: File | null) {
@@ -156,16 +297,57 @@ export function DocumentTools({
     setMessage("");
     setIsError(false);
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      formData.append("title", uploadTitle.trim());
-      formData.append("kind", uploadKind);
-      formData.append("notes", uploadNotes.trim());
-
-      const response = await fetch(`/api/w/${slug}/documents/upload`, {
+      let response: Response;
+      const presignRes = await fetch(`/api/w/${slug}/documents/presign`, {
         method: "POST",
-        body: formData,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fileName: selectedFile.name,
+          fileSize: selectedFile.size,
+          mimeType: selectedFile.type || undefined,
+        }),
       });
+      const presignData = presignRes.ok
+        ? ((await presignRes.json()) as {
+            mode?: "s3_presigned" | "server_upload";
+            storageKey?: string;
+            uploadUrl?: string;
+            headers?: Record<string, string>;
+          })
+        : null;
+
+      if (presignData?.mode === "s3_presigned" && presignData.uploadUrl && presignData.storageKey) {
+        const putRes = await fetch(presignData.uploadUrl, {
+          method: "PUT",
+          headers: presignData.headers,
+          body: selectedFile,
+        });
+        if (!putRes.ok) {
+          throw new Error(`Direct storage upload failed (${putRes.status})`);
+        }
+        response = await fetch(`/api/w/${slug}/documents/upload`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            storageKey: presignData.storageKey,
+            fileName: selectedFile.name,
+            title: uploadTitle.trim() || undefined,
+            kind: uploadKind,
+            notes: uploadNotes.trim() || undefined,
+          }),
+        });
+      } else {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
+        formData.append("title", uploadTitle.trim());
+        formData.append("kind", uploadKind);
+        formData.append("notes", uploadNotes.trim());
+
+        response = await fetch(`/api/w/${slug}/documents/upload`, {
+          method: "POST",
+          body: formData,
+        });
+      }
       const data = (await response.json()) as {
         document?: {
           id: string;
@@ -175,6 +357,10 @@ export function DocumentTools({
           mimeType: string | null;
           fileSize: number | null;
           contentHash: string;
+          docVersion?: number;
+          indexingStatus?: string;
+          scanStatus?: string;
+          thumbnailKey?: string | null;
           createdAt: string;
         };
         duplicate?: boolean;
@@ -197,6 +383,10 @@ export function DocumentTools({
             mimeType: data.document!.mimeType,
             fileSize: data.document!.fileSize,
             contentHash: data.document!.contentHash,
+            docVersion: data.document!.docVersion,
+            indexingStatus: data.document!.indexingStatus,
+            scanStatus: data.document!.scanStatus,
+            thumbnailKey: data.document!.thumbnailKey,
             chunkCount: 1,
             createdAt: data.document!.createdAt,
           },
@@ -213,6 +403,7 @@ export function DocumentTools({
       setUploadNotes("");
       if (fileInputRef.current) fileInputRef.current.value = "";
       setShowAddModal(false);
+      void openDocumentInStudio(data.document.id);
       router.refresh();
     } catch {
       setIsError(true);
@@ -268,6 +459,8 @@ export function DocumentTools({
             mimeType: "text/plain",
             fileSize: null,
             contentHash: result.document!.contentHash,
+            docVersion: 1,
+            indexingStatus: "READY",
             chunkCount: 1,
             createdAt: result.document!.createdAt,
           },
@@ -281,6 +474,7 @@ export function DocumentTools({
       pushToast(msg, result.duplicate ? "info" : "success");
       form.reset();
       setShowAddModal(false);
+      void openDocumentInStudio(result.document.id);
       router.refresh();
     } catch {
       setIsError(true);
@@ -293,48 +487,7 @@ export function DocumentTools({
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const q = String(new FormData(event.currentTarget).get("q") ?? "").trim();
-    if (!q) return;
-    setMessage("");
-    setIsError(false);
-    setSearchedQuery(q);
-    try {
-      const response = await fetch(`/api/w/${slug}/search?q=${encodeURIComponent(q)}`);
-      const result = (await response.json()) as { results?: Citation[]; error?: string };
-      if (!response.ok) {
-        setIsError(true);
-        setMessage(result.error ?? "Search failed.");
-        return;
-      }
-      setResults(result.results ?? []);
-      if ((result.results ?? []).length === 0) {
-        setMessage(`No matches found for "${q}".`);
-      }
-    } catch {
-      setIsError(true);
-      setMessage("Search service is unavailable.");
-    }
-  }
-
-  async function openPreview(documentId: string) {
-    setPreviewLoading(true);
-    setMessage("");
-    setIsError(false);
-    try {
-      const response = await fetch(`/api/w/${slug}/documents/${documentId}`);
-      const data = (await response.json()) as { document?: PreviewDoc; error?: string };
-      if (!response.ok || !data.document) {
-        setIsError(true);
-        setMessage(data.error ?? "Could not load document preview.");
-        return;
-      }
-      setPreviewDoc(data.document);
-    } catch {
-      setIsError(true);
-      setMessage("Could not load document preview.");
-    } finally {
-      setPreviewLoading(false);
-    }
+    await runSearch(searchQuery);
   }
 
   async function handleDelete(doc: SavedDocumentItem) {
@@ -354,8 +507,15 @@ export function DocumentTools({
         pushToast(msg, "error");
         return;
       }
-      setDocuments((prev) => prev.filter((item) => item.id !== doc.id));
-      if (previewDoc?.id === doc.id) setPreviewDoc(null);
+      const nextDocs = documents.filter((item) => item.id !== doc.id);
+      setDocuments(nextDocs);
+      if (activeDoc?.id === doc.id) {
+        if (nextDocs[0]) {
+          void openDocumentInStudio(nextDocs[0].id);
+        } else {
+          setActiveDoc(null);
+        }
+      }
       const msg = `Deleted "${doc.title}".`;
       setMessage(msg);
       pushToast(msg, "info");
@@ -370,18 +530,23 @@ export function DocumentTools({
   }
 
   return (
-    <div className="stack" style={{ marginBottom: 17 }}>
-      {/* Search & Primary Action lead the Docs screen */}
+    <div className="stack" style={{ marginBottom: 18 }}>
+      {/* Hybrid Search & Add Document Toolbar */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <form className="toolbar" onSubmit={handleSearch} style={{ flex: 1, minWidth: 240, margin: 0 }}>
+        <form className="toolbar" onSubmit={handleSearch} style={{ flex: 1, minWidth: 260, margin: 0 }}>
           <input
+            ref={searchInputRef}
             className="search-input"
             name="q"
-            placeholder="Search messages and docs (try in:#general, from:alex, kind:doc)…"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.currentTarget.value)}
+            placeholder="Hybrid search across docs and chat (e.g., webhook retry kind:doc)…"
             aria-label="Search workspace knowledge"
             required
           />
-          <button className="small-button" type="submit">Search</button>
+          <button className="small-button" type="submit" disabled={searching}>
+            {searching ? "Searching…" : "Search"}
+          </button>
         </form>
         {canEdit && (
           <button
@@ -398,13 +563,35 @@ export function DocumentTools({
         )}
       </div>
 
-      <p style={{ margin: "-6px 0 0", color: "var(--muted)", fontSize: 12 }}>
-        Filters: <code className="inline-kbd">in:#general</code> <code className="inline-kbd">from:alex</code> <code className="inline-kbd">kind:message</code> <code className="inline-kbd">kind:doc</code> <code className="inline-kbd">kind:saved</code>
-      </p>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+        <div className="palette-filter-chips" role="group" aria-label="Search filter shortcuts">
+          {QUICK_FILTERS.map((token) => {
+            const active = searchQuery.toLowerCase().includes(token.toLowerCase());
+            return (
+              <button
+                key={token}
+                type="button"
+                aria-pressed={active}
+                className={`palette-filter-btn${active ? " active" : ""}`}
+                onClick={() => toggleFilterToken(token)}
+              >
+                {token}
+              </button>
+            );
+          })}
+        </div>
+        {retrievalMode && searchedQuery && (
+          <span className="palette-provenance">
+            {retrievalMode === "hybrid_rrf"
+              ? "Hybrid vector + lexical (RRF)"
+              : "Lexical tsvector search"}
+          </span>
+        )}
+      </div>
 
       {!canEdit && (
         <div className="callout" role="status">
-          Viewer role: you can search, preview, and download documents. Ask a Member or Admin to upload new files.
+          Viewer role: you can search, read, and download documents. Ask a Member or Admin to edit or upload new files.
         </div>
       )}
 
@@ -414,121 +601,290 @@ export function DocumentTools({
         </p>
       )}
 
-      {results.length > 0 && (
-        <section className="panel glass-card-strong" aria-label="Search results">
-          <div className="panel-head">
-            <h2>Search results for &ldquo;{searchedQuery}&rdquo;</h2>
-            <span className="tabular">{results.length} found</span>
-          </div>
-          {results.map((result) => (
-            <article className="doc-item" key={`${result.kind}-${result.chunkId}`}>
-              <div style={{ minWidth: 0 }}>
-                <h3>{result.title}</h3>
-                <p>{result.quote}</p>
+      {embeddingWarning && (
+        <div className="callout" role="status">
+          {embeddingWarning}
+        </div>
+      )}
+
+      {/* Split-Pane Collaborative Doc Studio */}
+      <div className="doc-studio-grid">
+        <div className="doc-studio-rail">
+          {results.length > 0 && (
+            <section className="panel glass-card-strong" aria-label="Search citations">
+              <div className="panel-head">
+                <h2>Citations for &ldquo;{searchedQuery}&rdquo;</h2>
+                <span className="tabular">{results.length} found</span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
-                <span className="pill">{result.kind.replaceAll("_", " ")}</span>
-                {result.kind === "MESSAGE" && result.channelSlug ? (
-                  <Link
-                    href={`/w/${slug}/channels/${result.channelSlug}${result.messageId ? `?msg=${encodeURIComponent(result.messageId)}` : ""}`}
-                    className="small-button"
-                  >
-                    Open chat
-                  </Link>
-                ) : (
+              {results.map((result) => {
+                const crumbs = [
+                  result.kind.replaceAll("_", " ").toLowerCase(),
+                  result.sectionTitle,
+                  result.headingPath,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+
+                return (
+                  <article className="doc-studio-row" key={`${result.kind}-${result.chunkId}`}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--ink)" }}>
+                        {result.title}
+                      </div>
+                      {crumbs && (
+                        <div style={{ fontSize: 11.5, color: "var(--accent-bright)", marginTop: 2 }}>
+                          {crumbs}
+                        </div>
+                      )}
+                      <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "var(--muted)", lineHeight: 1.48 }}>
+                        {result.quote}
+                      </p>
+                    </div>
+                    <div style={{ flexShrink: 0 }}>
+                      {result.kind === "MESSAGE" && result.channelSlug ? (
+                        <Link
+                          href={`/w/${slug}/channels/${result.channelSlug}${result.messageId ? `?msg=${encodeURIComponent(result.messageId)}` : ""}`}
+                          className="small-button"
+                        >
+                          Open chat
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          className="small-button"
+                          onClick={() =>
+                            void openDocumentInStudio(result.documentId, result.chunkId, result.quote)
+                          }
+                        >
+                          Jump to quote
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          )}
+
+          <section className="panel glass-card-strong" aria-label="Workspace documents">
+            <div className="panel-head">
+              <h2>Saved documents</h2>
+              <span className="tabular">{documents.length} total</span>
+            </div>
+            {documents.length === 0 ? (
+              <div className="empty-state" style={{ display: "grid", gap: 12, justifyItems: "center", padding: 32 }}>
+                <span>No documents yet.</span>
+                {canEdit && (
                   <button
                     type="button"
-                    className="small-button"
-                    onClick={() => void openPreview(result.documentId)}
+                    className="button button-primary"
+                    onClick={() => setShowAddModal(true)}
                   >
-                    Preview
+                    + Add document
                   </button>
                 )}
               </div>
-            </article>
-          ))}
-        </section>
-      )}
+            ) : (
+              <div>
+                {documents.map((document) => {
+                  const isActive = activeDoc?.id === document.id;
+                  return (
+                    <article
+                      className={`doc-studio-row${isActive ? " active" : ""}`}
+                      key={document.id}
+                    >
+                      <button
+                        type="button"
+                        className="doc-studio-select"
+                        onClick={() => void openDocumentInStudio(document.id)}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                          {document.thumbnailKey && document.scanStatus !== "QUARANTINED" && (
+                            <img
+                              src={`/api/w/${slug}/documents/${document.id}/download?variant=thumbnail`}
+                              alt=""
+                              width={38}
+                              height={38}
+                              style={{
+                                width: 38,
+                                height: 38,
+                                objectFit: "cover",
+                                borderRadius: 8,
+                                border: "1px solid var(--glass-tier3-border)",
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <h3>{document.title}</h3>
+                            <p className="tabular">
+                              {document.kind.replaceAll("_", " ").toLowerCase()}
+                              {document.fileName ? ` · ${document.fileName}` : ""}
+                              {document.fileSize ? ` · ${formatBytes(document.fileSize)}` : ""}
+                              {typeof document.docVersion === "number" ? ` · v${document.docVersion}` : ""}
+                              {document.indexingStatus ? ` · ${document.indexingStatus.toLowerCase()}` : ""}
+                              {` · ${document.chunkCount} chunk${document.chunkCount === 1 ? "" : "s"} · ${formatDate(document.createdAt)}`}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
 
-      <section className="panel glass-card-strong">
-        <div className="panel-head">
-          <h2>Saved documents</h2>
-          <span className="tabular">{documents.length} saved</span>
-        </div>
-        {documents.length === 0 ? (
-          <div className="empty-state" style={{ display: "grid", gap: 12, justifyItems: "center", padding: 36 }}>
-            <span>No documents yet.</span>
-            {canEdit && (
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => setShowAddModal(true)}
-              >
-                + Add document
-              </button>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className={savedDocIds.has(document.id) ? "small-button approve" : "small-button"}
+                          onClick={() => void toggleSaveDoc(document.id)}
+                        >
+                          {savedDocIds.has(document.id) ? "Saved" : "Save"}
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="small-button reject"
+                            disabled={deletingId === document.id}
+                            onClick={() => void handleDelete(document)}
+                          >
+                            {deletingId === document.id ? "Deleting…" : "Delete"}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             )}
-          </div>
-        ) : (
-          <div className="doc-list">
-            {documents.map((document) => (
-              <article className="doc-item" key={document.id}>
+          </section>
+        </div>
+
+        {/* Right Split Pane: Active Collaborative CRDT Studio */}
+        <section className="panel glass-card-strong doc-studio-canvas" aria-label="Document studio editor">
+          {activeLoading ? (
+            <div style={{ padding: 22 }} className="stack" role="status" aria-label="Loading document">
+              <div className="skeleton-line" style={{ width: "44%" }} />
+              <div className="skeleton-line" style={{ width: "78%" }} />
+              <div className="skeleton-line" style={{ width: "100%", height: 260 }} />
+            </div>
+          ) : !activeDoc ? (
+            <div className="empty-state" style={{ padding: 48 }}>
+              Select a document from the list to inspect chunks, verify SHA-256 provenance, or co-edit in Yjs CRDT Studio.
+            </div>
+          ) : (
+            <div>
+              <div className="panel-head" style={{ flexWrap: "wrap", gap: 12 }}>
                 <div style={{ minWidth: 0 }}>
-                  <h3>{document.title}</h3>
-                  <p className="tabular">
-                    {document.kind.replaceAll("_", " ").toLowerCase()}
-                    {document.fileName ? ` · ${document.fileName}` : ""}
-                    {document.fileSize ? ` · ${formatBytes(document.fileSize)}` : ""}
-                    {` · ${document.chunkCount} chunk${document.chunkCount === 1 ? "" : "s"} · ${formatDate(document.createdAt)}`}
-                  </p>
+                  <h2>{activeDoc.title}</h2>
+                  <span className="tabular" style={{ fontWeight: 500 }}>
+                    {activeDoc.fileName ?? activeDoc.kind.replaceAll("_", " ").toLowerCase()}
+                    {activeDoc.fileSize ? ` · ${formatBytes(activeDoc.fileSize)}` : ""}
+                    {activeDoc.scanStatus ? ` · scan: ${activeDoc.scanStatus.toLowerCase()}` : ""}
+                  </span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="sha-chip"
-                    onClick={() => void copyHash(document.contentHash)}
-                    aria-label={`Copy SHA-256 hash for ${document.title}`}
-                    title={`Copy full SHA-256: ${document.contentHash}`}
+                    onClick={() => void copyHash(activeDoc.contentHash)}
+                    aria-label={`Copy SHA-256 hash for ${activeDoc.title}`}
+                    title={`Copy full SHA-256: ${activeDoc.contentHash}`}
                   >
-                    sha256:{document.contentHash.slice(0, 8)}
+                    sha256:{activeDoc.contentHash.slice(0, 10)}
                   </button>
-                  <button
-                    type="button"
-                    className={savedDocIds.has(document.id) ? "small-button approve" : "small-button"}
-                    onClick={() => void toggleSaveDoc(document.id)}
-                  >
-                    {savedDocIds.has(document.id) ? "Saved" : "Save"}
-                  </button>
-                  <button
-                    type="button"
-                    className="small-button"
-                    disabled={previewLoading}
-                    onClick={() => void openPreview(document.id)}
-                  >
-                    Preview
-                  </button>
-                  <a
-                    className="small-button"
-                    href={`/api/w/${slug}/documents/${document.id}/download`}
-                    download={document.fileName ?? `${document.title}.txt`}
-                  >
-                    Download
-                  </a>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      className="small-button reject"
-                      disabled={deletingId === document.id}
-                      onClick={() => void handleDelete(document)}
+                  {activeDoc.scanStatus === "QUARANTINED" ? (
+                    <span className="tabular" style={{ fontSize: 12, color: "var(--danger)" }}>
+                      Quarantined
+                    </span>
+                  ) : (
+                    <a
+                      className="small-button"
+                      href={`/api/w/${slug}/documents/${activeDoc.id}/download`}
+                      download={activeDoc.fileName ?? `${activeDoc.title}.txt`}
                     >
-                      {deletingId === document.id ? "Deleting…" : "Delete"}
-                    </button>
+                      Download
+                    </a>
                   )}
                 </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+              </div>
+
+              <div style={{ padding: 18, display: "grid", gap: 16 }}>
+                {isImageMimeType(activeDoc.mimeType) ? (
+                  <img
+                    src={`/api/w/${slug}/documents/${activeDoc.id}/download?inline=1`}
+                    alt={activeDoc.title}
+                    style={{
+                      width: "100%",
+                      maxHeight: 420,
+                      objectFit: "contain",
+                      borderRadius: 12,
+                      border: "1px solid var(--glass-tier3-border)",
+                      background: "var(--glass-surface-fallback)",
+                    }}
+                  />
+                ) : (
+                  <DocCollaborativeEditor
+                    key={activeDoc.id}
+                    slug={slug}
+                    documentId={activeDoc.id}
+                    canEdit={canEdit}
+                    highlightSnippet={highlightSnippet}
+                    jumpSignal={jumpSignal}
+                    onVersionChange={(version, indexStatus) => {
+                      setDocuments((prev) =>
+                        prev.map((d) =>
+                          d.id === activeDoc.id
+                            ? { ...d, docVersion: version, indexingStatus: indexStatus }
+                            : d,
+                        ),
+                      );
+                    }}
+                  />
+                )}
+
+                {activeDoc.chunks.length > 0 && (
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <strong style={{ fontSize: 12.5 }}>
+                        Indexed passages ({activeDoc.chunks.length})
+                      </strong>
+                      <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                        Click a passage to highlight &amp; convert to Inbox plan
+                      </span>
+                    </div>
+                    <div className="doc-chunk-list">
+                      {activeDoc.chunks.map((chunk) => {
+                        const heading = [chunk.sectionTitle, chunk.headingPath]
+                          .filter(Boolean)
+                          .join(" › ");
+                        return (
+                          <button
+                            key={chunk.id}
+                            type="button"
+                            className={`doc-chunk-jump${activeChunkId === chunk.id ? " active" : ""}`}
+                            onClick={() => {
+                              setActiveChunkId(chunk.id);
+                              setHighlightSnippet(chunk.content);
+                              setJumpSignal((s) => s + 1);
+                            }}
+                          >
+                            {heading && (
+                              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--accent-bright)", marginBottom: 3 }}>
+                                {heading}
+                              </div>
+                            )}
+                            <div style={{ color: "var(--muted)" }}>
+                              {chunk.content.slice(0, 180)}
+                              {chunk.content.length > 180 ? "…" : ""}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
 
       {showAddModal && canEdit && (
         <div
@@ -719,89 +1075,6 @@ export function DocumentTools({
                 </div>
               </form>
             )}
-          </div>
-        </div>
-      )}
-
-      {previewDoc && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Preview ${previewDoc.title}`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setPreviewDoc(null);
-          }}
-        >
-          <div ref={previewModalRef} className="modal-card glass-modal stack" style={{ maxWidth: 720, maxHeight: "82vh", overflowY: "auto" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
-              <div style={{ minWidth: 0 }}>
-                <h2 style={{ margin: 0 }}>{previewDoc.title}</h2>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
-                  <span className="tabular" style={{ color: "var(--muted)", fontSize: 12.5 }}>
-                    {previewDoc.fileName ? `${previewDoc.fileName}` : previewDoc.kind.replaceAll("_", " ").toLowerCase()}
-                    {previewDoc.fileSize ? ` · ${formatBytes(previewDoc.fileSize)}` : ""}
-                  </span>
-                  <button
-                    type="button"
-                    className="sha-chip"
-                    onClick={() => void copyHash(previewDoc.contentHash)}
-                    aria-label="Copy SHA-256 hash"
-                    title={`Copy full SHA-256: ${previewDoc.contentHash}`}
-                  >
-                    SHA-256 {previewDoc.contentHash.slice(0, 12)}
-                  </button>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-                <a
-                  className="small-button"
-                  href={`/api/w/${slug}/documents/${previewDoc.id}/download`}
-                  download={previewDoc.fileName ?? `${previewDoc.title}.txt`}
-                >
-                  Download
-                </a>
-                <button
-                  type="button"
-                  className="small-button"
-                  onClick={() => setPreviewDoc(null)}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-
-            {isImageMimeType(previewDoc.mimeType) && (
-              <img
-                src={`/api/w/${slug}/documents/${previewDoc.id}/download?inline=1`}
-                alt={previewDoc.title}
-                style={{
-                  width: "100%",
-                  maxHeight: 380,
-                  objectFit: "contain",
-                  borderRadius: 12,
-                  border: "1px solid var(--glass-tier3-border)",
-                  background: "var(--glass-tier3-bg)",
-                }}
-              />
-            )}
-
-            <div
-              style={{
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                fontSize: 13.5,
-                lineHeight: 1.6,
-                padding: 14,
-                borderRadius: 12,
-                border: "1px solid var(--glass-tier3-border)",
-                background: "var(--glass-tier3-bg)",
-                color: "var(--ink)",
-                fontFamily: "var(--font-geist-mono), monospace",
-              }}
-            >
-              {previewDoc.chunks.map((chunk) => chunk.content).join("\n\n")}
-            </div>
           </div>
         </div>
       )}

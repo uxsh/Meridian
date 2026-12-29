@@ -34,6 +34,9 @@ export const ingestSchema = z.object({
 export const proposalRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(4000),
   idempotencyKey: z.string().min(8).max(128),
+  multiStep: z.boolean().optional(),
+  documentId: z.string().min(1).optional(),
+  selectedText: z.string().max(4000).optional(),
 });
 
 const safeHttpUrlSchema = z
@@ -61,6 +64,11 @@ export const aiConfigUpdateSchema = z
     baseUrl: safeHttpUrlSchema.optional().nullable(),
     apiKey: z.string().trim().max(500).optional(),
     isActive: z.boolean().optional(),
+    embeddingProvider: z.nativeEnum(AiProviderType).optional().nullable(),
+    embeddingModel: z.string().trim().max(120).optional().nullable(),
+    dailyTokenBudget: z.number().int().min(100).max(100_000_000).optional().nullable(),
+    monthlyTokenBudget: z.number().int().min(100).max(1_000_000_000).optional().nullable(),
+    enforceBudget: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.provider === AiProviderType.OLLAMA && data.baseUrl) {
@@ -99,6 +107,8 @@ export const aiTestConnectionSchema = z
     model: z.string().trim().max(120).optional(),
     baseUrl: safeHttpUrlSchema.optional().nullable(),
     apiKey: z.string().trim().max(500).optional(),
+    embeddingProvider: z.nativeEnum(AiProviderType).optional().nullable(),
+    embeddingModel: z.string().trim().max(120).optional().nullable(),
   })
   .superRefine((data, ctx) => {
     if (data.provider === AiProviderType.OLLAMA && data.baseUrl) {

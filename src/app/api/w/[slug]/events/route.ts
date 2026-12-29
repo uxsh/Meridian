@@ -115,6 +115,16 @@ export async function GET(request: Request, context: RouteContext) {
             safeEnqueue(formatSseEvent(eventId, "channel_updated", event.channelUpdate));
           }
 
+          if (event.action === "DOCUMENT_CRDT_UPDATED" && event.documentUpdate) {
+            safeEnqueue(formatSseEvent(eventId, "document_crdt_updated", event.documentUpdate));
+            return;
+          }
+
+          if (event.action === "DOCUMENT_SCAN_UPDATED" && event.documentScan) {
+            safeEnqueue(formatSseEvent(eventId, "document_scan_updated", event.documentScan));
+            return;
+          }
+
           safeEnqueue(
             formatSseEvent(eventId, "audit", {
               id: event.id,

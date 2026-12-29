@@ -5,14 +5,50 @@ import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/app/components/toast-provider";
 
+type PlanStepSummary = {
+  id: string;
+  status: string;
+  type: string;
+  title?: string;
+  sectionTitle?: string;
+};
+
+function extractPlanSteps(payload: unknown): PlanStepSummary[] {
+  if (typeof payload !== "object" || payload === null) return [];
+  const obj = payload as Record<string, unknown>;
+  if (obj.type !== "MULTI_STEP_PLAN" || !Array.isArray(obj.steps)) return [];
+  return obj.steps.filter(
+    (s): s is PlanStepSummary =>
+      typeof s === "object" &&
+      s !== null &&
+      typeof (s as Record<string, unknown>).id === "string" &&
+      typeof (s as Record<string, unknown>).type === "string",
+  );
+}
+
+const SAMPLE_PROMPTS = [
+  {
+    label: "Multi-step rollout plan",
+    prompt: "Create a multi-step launch readiness plan with task dependencies and a status doc update grounded in the launch brief.",
+    multiStep: true,
+  },
+  {
+    label: "Audit webhook retry risk",
+    prompt: "Review the webhook delivery notes and draft a follow-up task if any retry or TLS checks are missing.",
+    multiStep: false,
+  },
+] as const;
+
 export function InboxActions({
   slug,
   proposalId,
   payload,
+  hideStepControls = false,
 }: {
   slug: string;
   proposalId: string;
   payload: unknown;
+  hideStepControls?: boolean;
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
@@ -23,6 +59,43 @@ export function InboxActions({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [isError, setIsError] = useState(false);
+
+  const planSteps = extractPlanSteps(payload);
+  const pendingSteps = planSteps.filter((s) => (s.status ?? "PENDING") === "PENDING");
+
+  async function decideStep(stepId: string, decision: "APPROVED" | "REJECTED") {
+    setBusy(true);
+    setIsError(false);
+    setStatus("");
+    try {
+      const response = await fetch(
+        `/api/w/${slug}/proposals/${proposalId}/approve`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ stepAction: { stepId, decision } }),
+        },
+      );
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setIsError(true);
+        const msg = body.error ?? `Could not ${decision.toLowerCase()} step.`;
+        setStatus(msg);
+        pushToast(msg, "error");
+        return;
+      }
+      const msg = decision === "APPROVED" ? "Step approved and applied." : "Step skipped.";
+      setStatus(msg);
+      pushToast(msg, decision === "APPROVED" ? "success" : "info");
+      router.refresh();
+    } catch {
+      setIsError(true);
+      setStatus("Network error while updating step.");
+      pushToast("Network error while updating step.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function approve(withEdits: boolean) {
     let parsed: unknown;
@@ -106,7 +179,72 @@ export function InboxActions({
   }
 
   return (
-    <div className="stack" style={{ width: "min(100%, 420px)", gap: 10 }}>
+    <div className="stack" style={{ gap: 10 }}>
+      {!hideStepControls && planSteps.length > 0 && (
+        <div
+          className="stack"
+          style={{
+            gap: 6,
+            padding: 10,
+            borderRadius: 11,
+            border: "1px solid var(--glass-tier3-border)",
+            background: "var(--glass-surface-fallback)",
+          }}
+        >
+          <span
+            className="tabular"
+            style={{ fontSize: 11, fontWeight: 600, color: "var(--muted)", textTransform: "uppercase" }}
+          >
+            Per-step approval ({pendingSteps.length} pending)
+          </span>
+          {planSteps.map((step, index) => {
+            const stepStatus = step.status || "PENDING";
+            return (
+              <div
+                key={step.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  padding: "6px 0",
+                  borderTop: index > 0 ? "1px solid var(--line)" : undefined,
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ink)" }}>
+                    {index + 1}. {step.title || step.sectionTitle || step.type.replaceAll("_", " ")}
+                  </div>
+                  <div className="tabular" style={{ fontSize: 11, color: "var(--muted)" }}>
+                    {step.type.replaceAll("_", " ")} · {stepStatus}
+                  </div>
+                </div>
+                {stepStatus === "PENDING" && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      className="small-button approve"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void decideStep(step.id, "APPROVED")}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      className="small-button reject"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void decideStep(step.id, "REJECTED")}
+                    >
+                      Skip
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {showJson && (
         <textarea
           aria-label="Editable proposal payload"
@@ -117,9 +255,9 @@ export function InboxActions({
             width: "100%",
             border: "1px solid var(--glass-tier3-border)",
             borderRadius: 11,
-            background: "var(--glass-tier3-bg)",
+            background: "var(--glass-surface-fallback)",
             color: "var(--ink)",
-            padding: 10,
+            padding: 12,
             fontFamily: "var(--font-geist-mono), monospace",
             fontSize: 12,
           }}
@@ -134,7 +272,7 @@ export function InboxActions({
             padding: 10,
             border: "1px solid color-mix(in srgb, var(--danger) 40%, transparent)",
             borderRadius: 12,
-            background: "var(--glass-tier3-bg)",
+            background: "var(--glass-surface-fallback)",
           }}
         >
           <input
@@ -148,7 +286,7 @@ export function InboxActions({
               width: "100%",
               border: "1px solid var(--glass-tier3-border)",
               borderRadius: 9,
-              background: "var(--glass-input-bg)",
+              background: "var(--glass-tier3-bg)",
               color: "var(--ink)",
               padding: "8px 11px",
               fontSize: 13,
@@ -175,7 +313,7 @@ export function InboxActions({
         </div>
       )}
 
-      <div className="inbox-actions">
+      <div className="inbox-actions" style={{ justifyContent: "flex-end" }}>
         <button
           className="small-button"
           type="button"
@@ -208,7 +346,7 @@ export function InboxActions({
             disabled={busy}
             onClick={() => void approve(false)}
           >
-            Approve
+            {planSteps.length > 0 ? "Approve remaining" : "Approve"}
           </button>
         )}
       </div>
@@ -228,6 +366,7 @@ export function ProposalComposer({ slug }: { slug: string }) {
   const router = useRouter();
   const { pushToast } = useToast();
   const [prompt, setPrompt] = useState("");
+  const [multiStep, setMultiStep] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [isError, setIsError] = useState(false);
@@ -245,6 +384,7 @@ export function ProposalComposer({ slug }: { slug: string }) {
         body: JSON.stringify({
           prompt: prompt.trim(),
           idempotencyKey: `web-${crypto.randomUUID()}`,
+          multiStep,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -276,8 +416,8 @@ export function ProposalComposer({ slug }: { slug: string }) {
   }
 
   return (
-    <form className="panel glass-card-strong" style={{ padding: 18 }} onSubmit={submit}>
-      <label className="field" style={{ marginTop: 0 }}>
+    <form className="panel glass-card-strong stack" style={{ padding: 18, gap: 12 }} onSubmit={submit}>
+      <label className="field" style={{ margin: 0 }}>
         NEW DRAFT
         <textarea
           value={prompt}
@@ -286,14 +426,42 @@ export function ProposalComposer({ slug }: { slug: string }) {
           maxLength={4000}
           required
           disabled={busy}
-          placeholder="Describe a task or update to draft for review…"
+          placeholder="Describe a task or multi-step workflow to draft for review…"
         />
       </label>
-      <button className="button button-primary" type="submit" disabled={busy || !prompt.trim()}>
-        {busy ? "Drafting…" : "Create draft"}
-      </button>
+      <div className="sample-prompt-row" aria-label="Sample prompts">
+        <span style={{ fontSize: 11.5, color: "var(--muted)" }}>Try sample:</span>
+        {SAMPLE_PROMPTS.map((sample) => (
+          <button
+            key={sample.label}
+            type="button"
+            className="sample-prompt-btn"
+            disabled={busy}
+            onClick={() => {
+              setPrompt(sample.prompt);
+              setMultiStep(sample.multiStep);
+            }}
+          >
+            {sample.label}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink)" }}>
+          <input
+            type="checkbox"
+            checked={multiStep}
+            onChange={(event) => setMultiStep(event.currentTarget.checked)}
+            disabled={busy}
+          />
+          Multi-step plan (tasks + status doc diff)
+        </label>
+        <button className="button button-primary" type="submit" disabled={busy || !prompt.trim()}>
+          {busy ? "Drafting…" : "Create draft"}
+        </button>
+      </div>
       {status && (
-        <p className={isError ? "form-error" : "success-message"} role="status">
+        <p className={isError ? "form-error" : "success-message"} role="status" style={{ margin: 0 }}>
           {status}
         </p>
       )}

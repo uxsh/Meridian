@@ -85,8 +85,8 @@ export default async function ChannelDetailPage({ params }: Props) {
     }),
   );
 
-  // Unlimited message history stored in PostgreSQL (no 90-day cutoff).
-  const messages = await prisma.message.findMany({
+  const PAGE_LIMIT = 50;
+  const rawMessages = await prisma.message.findMany({
     where: {
       channelId: active.id,
       workspaceId: context.workspace.id,
@@ -94,13 +94,29 @@ export default async function ChannelDetailPage({ params }: Props) {
       deletedAt: null,
       ...visibleFilter,
     },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: PAGE_LIMIT + 1,
     include: {
       author: { select: { id: true, displayName: true } },
       reactions: { select: { emoji: true, userId: true } },
       _count: { select: { replies: { where: { deletedAt: null, ...visibleFilter } } } },
     },
   });
+
+  const hasMore = rawMessages.length > PAGE_LIMIT;
+  const descPage = hasMore ? rawMessages.slice(0, PAGE_LIMIT) : rawMessages;
+  const oldestInPage = descPage[descPage.length - 1];
+  const initialNextCursor =
+    hasMore && oldestInPage
+      ? Buffer.from(
+          JSON.stringify({
+            createdAt: oldestInPage.createdAt.toISOString(),
+            id: oldestInPage.id,
+          }),
+          "utf8",
+        ).toString("base64url")
+      : null;
+  const messages = [...descPage].reverse();
 
   const serializedChannels = channels.map((channel, index) => {
     const members = channel.members.map((m) => ({
@@ -154,6 +170,8 @@ export default async function ChannelDetailPage({ params }: Props) {
         role: m.role,
       }))}
       initialOnlineUserIds={onlineUserIds}
+      initialHasMore={hasMore}
+      initialNextCursor={initialNextCursor}
       initialMessages={messages.map((message) => ({
         id: message.id,
         channelId: message.channelId,

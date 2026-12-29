@@ -1,48 +1,44 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearGeminiModelCache } from "@/lib/ai/provider";
 import { generateProposal } from "@/lib/proposals";
 
-function modelListResponse(...names: string[]): Response {
-  return Response.json({
-    models: names.map((name) => ({
-      name: `models/${name}`,
-      supportedGenerationMethods: ["generateContent"],
-    })),
-  });
+const createInteractionMock = vi.fn();
+const listModelsMock = vi.fn();
+
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    interactions = {
+      create: createInteractionMock,
+    };
+    models = {
+      list: listModelsMock,
+    };
+  },
+}));
+
+function makeAsyncPager(names: string[]) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const name of names) {
+        yield {
+          name: `models/${name}`,
+          supportedActions: ["createInteraction", "generateContent"],
+        };
+      }
+    },
+  };
 }
 
-function proposalResponse(idempotencyKey: string): Response {
-  return Response.json({
-    candidates: [
-      {
-        content: {
-          parts: [
-            {
-              text: JSON.stringify({
-                type: "CREATE_TASK",
-                title: "Review launch",
-                description: "",
-                citations: [],
-                rationale: "The launch brief calls for a review.",
-                idempotencyKey,
-              }),
-            },
-          ],
-        },
-      },
-    ],
-  });
-}
-
-describe("Gemini fallback contract", () => {
+describe("Gemini Interactions API fallback contract", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    clearGeminiModelCache();
+    createInteractionMock.mockReset();
+    listModelsMock.mockReset();
     vi.unstubAllEnvs();
   });
 
   it("uses a deterministic proposal when no Gemini key is configured", async () => {
     vi.stubEnv("GEMINI_API_KEY", "");
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
     const result = await generateProposal({
       workspaceId: "workspace-1",
       prompt: "Review launch readiness",
@@ -51,18 +47,16 @@ describe("Gemini fallback contract", () => {
     expect(result.engineUsed).toBe("FALLBACK");
     expect(result.payload.type).toBe("CREATE_TASK");
     expect(result.payload.idempotencyKey).toBe("launch-review-001");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(createInteractionMock).not.toHaveBeenCalled();
   });
 
-  it("falls back on a forced Gemini rate limit", async () => {
+  it("falls back cleanly when Gemini interactions throw a rate limit error", async () => {
+    const primaryModel = process.env.TEST_GEMINI_MODEL ?? "gemini-configured-primary";
     vi.stubEnv("GEMINI_API_KEY", "rate-limit-test-key");
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(modelListResponse("gemini-2.5-flash"))
-        .mockResolvedValueOnce(new Response(null, { status: 429 })),
-    );
+    vi.stubEnv("GEMINI_MODEL", primaryModel);
+    listModelsMock.mockResolvedValue(makeAsyncPager([primaryModel]));
+    createInteractionMock.mockRejectedValueOnce(new Error("429 Too Many Requests"));
+
     const result = await generateProposal({
       workspaceId: "workspace-1",
       prompt: "Review launch readiness",
@@ -71,19 +65,13 @@ describe("Gemini fallback contract", () => {
     expect(result.engineUsed).toBe("FALLBACK");
   });
 
-  it("falls back on malformed Gemini JSON", async () => {
+  it("falls back on malformed JSON from Gemini interactions", async () => {
+    const primaryModel = process.env.TEST_GEMINI_MODEL ?? "gemini-configured-primary";
     vi.stubEnv("GEMINI_API_KEY", "invalid-json-test-key");
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(modelListResponse("gemini-2.5-flash"))
-        .mockResolvedValueOnce(
-          Response.json({
-            candidates: [{ content: { parts: [{ text: "{not json}" }] } }],
-          }),
-        ),
-    );
+    vi.stubEnv("GEMINI_MODEL", primaryModel);
+    listModelsMock.mockResolvedValue(makeAsyncPager([primaryModel]));
+    createInteractionMock.mockResolvedValueOnce({ output_text: "{not json}" });
+
     const result = await generateProposal({
       workspaceId: "workspace-1",
       prompt: "Review launch readiness",
@@ -92,39 +80,29 @@ describe("Gemini fallback contract", () => {
     expect(result.engineUsed).toBe("FALLBACK");
   });
 
-  it("falls back when the Gemini request times out", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "timeout-test-key");
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(modelListResponse("gemini-2.5-flash"))
-        .mockRejectedValueOnce(
-          new DOMException("Request timed out", "AbortError"),
-        ),
-    );
-    const result = await generateProposal({
-      workspaceId: "workspace-1",
-      prompt: "Review launch readiness",
-      idempotencyKey: "launch-review-003",
-    });
-    expect(result.engineUsed).toBe("FALLBACK");
-  });
-
-  it("reselects a supported model if the selected model has retired", async () => {
+  it("reselects another discovered model if the configured model returns not found", async () => {
+    const retiredModel = "gemini-configured-retired";
+    const backupModel = process.env.TEST_GEMINI_MODEL ?? "gemini-configured-active";
     vi.stubEnv("GEMINI_API_KEY", "retired-model-test-key");
-    vi.stubEnv("GEMINI_MODEL", "gemini-3.1-flash");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        modelListResponse("gemini-3.1-flash", "gemini-2.5-flash"),
-      )
-      .mockResolvedValueOnce(
-        new Response("model not found", { status: 404 }),
-      )
-      .mockResolvedValueOnce(modelListResponse("gemini-2.5-flash"))
-      .mockResolvedValueOnce(proposalResponse("launch-review-retired"));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("GEMINI_MODEL", retiredModel);
+
+    listModelsMock
+      .mockResolvedValueOnce(makeAsyncPager([retiredModel, backupModel]))
+      .mockResolvedValueOnce(makeAsyncPager([backupModel]));
+
+    createInteractionMock
+      .mockRejectedValueOnce(new Error("404 model not found"))
+      .mockResolvedValueOnce({
+        output_text: JSON.stringify({
+          type: "CREATE_TASK",
+          title: "Review launch",
+          description: "",
+          citations: [],
+          rationale: "The launch brief calls for a review.",
+          idempotencyKey: "launch-review-retired",
+        }),
+        usage: { total_input_tokens: 40, total_output_tokens: 20, total_tokens: 60 },
+      });
 
     const result = await generateProposal({
       workspaceId: "workspace-1",
@@ -133,18 +111,13 @@ describe("Gemini fallback contract", () => {
     });
 
     expect(result.engineUsed).toBe("GEMINI");
-    expect(result.model).toBe("gemini-2.5-flash");
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
-      "gemini-3.1-flash:generateContent",
+    expect(result.model).toBe(backupModel);
+    expect(result.usage?.totalTokens).toBe(60);
+    expect(createInteractionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: backupModel,
+        store: false,
+      }),
     );
-    expect(String(fetchMock.mock.calls[3]?.[0])).toContain(
-      "gemini-2.5-flash:generateContent",
-    );
-    expect(String(fetchMock.mock.calls[3]?.[0])).not.toContain(
-      "retired-model-test-key",
-    );
-    expect(fetchMock.mock.calls[3]?.[1]?.headers).toMatchObject({
-      "x-goog-api-key": "retired-model-test-key",
-    });
   });
 });

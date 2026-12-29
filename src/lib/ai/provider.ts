@@ -1,5 +1,11 @@
 import { AiProviderType, EngineUsed } from "@prisma/client";
 import { AnthropicProvider } from "@/lib/ai/anthropic";
+import {
+  inspectEmbeddingCapability,
+  resolveEmbeddingConfig,
+  type EmbeddingCapabilityResult,
+  type EmbeddingConfigInput,
+} from "@/lib/ai/embeddings";
 import { FallbackProvider } from "@/lib/ai/fallback";
 import { GeminiProvider, clearGeminiModelCache } from "@/lib/ai/gemini";
 import { OllamaProvider } from "@/lib/ai/ollama";
@@ -13,6 +19,7 @@ import {
   DEFAULT_PROVIDER_MODELS,
   estimateTokens,
   proposalSchema,
+  resolveConfiguredModel,
   type AiProvider,
   type AiTokenUsage,
   type ConnectionTestResult,
@@ -20,11 +27,13 @@ import {
   type ProposalContextCitation,
   type ProposalDraft,
   type ProposalPayload,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
 import { decryptSecret, hasConfiguredSecret } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
+import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 
 export {
@@ -40,6 +49,7 @@ export {
   clearGeminiModelCache,
   estimateTokens,
   proposalSchema,
+  resolveConfiguredModel,
   type AiProvider,
   type AiTokenUsage,
   type ConnectionTestResult,
@@ -47,6 +57,7 @@ export {
   type ProposalContextCitation,
   type ProposalDraft,
   type ProposalPayload,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 };
@@ -66,35 +77,36 @@ export function isPollinationsEnabledByDefault(): boolean {
 }
 
 export function createAiProvider(config: CreateAiProviderInput): AiProvider {
+  const model = resolveConfiguredModel(config.provider, config.model);
   switch (config.provider) {
     case AiProviderType.OLLAMA:
       return new OllamaProvider({
-        model: config.model,
+        model,
         baseUrl: config.baseUrl,
       });
     case AiProviderType.POLLINATIONS:
       return new PollinationsProvider({
-        model: config.model,
+        model,
         baseUrl: config.baseUrl,
       });
     case AiProviderType.GEMINI:
       if (!config.apiKey?.trim()) return new FallbackProvider();
       return new GeminiProvider({
         apiKey: config.apiKey.trim(),
-        model: config.model,
+        model,
       });
     case AiProviderType.OPENAI:
       if (!config.apiKey?.trim()) return new FallbackProvider();
       return new OpenAiProvider({
         apiKey: config.apiKey.trim(),
-        model: config.model,
+        model,
         baseUrl: config.baseUrl,
       });
     case AiProviderType.ANTHROPIC:
       if (!config.apiKey?.trim()) return new FallbackProvider();
       return new AnthropicProvider({
         apiKey: config.apiKey.trim(),
-        model: config.model,
+        model,
       });
   }
 }
@@ -146,10 +158,129 @@ export async function recordAiUsage(input: {
   }
 }
 
+export type WorkspaceBudgetStatus = {
+  allowed: boolean;
+  enforceBudget: boolean;
+  dailyUsed: number;
+  dailyLimit: number | null;
+  monthlyUsed: number;
+  monthlyLimit: number | null;
+  estimatedRequestTokens: number;
+};
+
+/**
+ * Enforces workspace daily & monthly token budgets BEFORE invoking an external AI provider.
+ */
+export async function checkWorkspaceAiBudget(
+  workspaceId: string,
+  estimatedRequestTokens: number,
+  options?: { throwOnExceeded?: boolean },
+): Promise<WorkspaceBudgetStatus> {
+  const config = await prisma.workspaceAiConfig.findUnique({
+    where: { workspaceId },
+    select: {
+      dailyTokenBudget: true,
+      monthlyTokenBudget: true,
+      enforceBudget: true,
+    },
+  });
+
+  const now = new Date();
+  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+
+  const [dailyAgg, monthlyAgg] = await Promise.all([
+    prisma.aiUsageLog.aggregate({
+      where: { workspaceId, createdAt: { gte: dayStart } },
+      _sum: { tokensEstimate: true },
+    }),
+    prisma.aiUsageLog.aggregate({
+      where: { workspaceId, createdAt: { gte: monthStart } },
+      _sum: { tokensEstimate: true },
+    }),
+  ]);
+
+  const dailyUsed = dailyAgg._sum.tokensEstimate ?? 0;
+  const monthlyUsed = monthlyAgg._sum.tokensEstimate ?? 0;
+  const dailyLimit = config?.dailyTokenBudget ?? null;
+  const monthlyLimit = config?.monthlyTokenBudget ?? null;
+  const enforceBudget = Boolean(config?.enforceBudget);
+
+  const dailyExceeded =
+    dailyLimit !== null && dailyUsed + estimatedRequestTokens > dailyLimit;
+  const monthlyExceeded =
+    monthlyLimit !== null && monthlyUsed + estimatedRequestTokens > monthlyLimit;
+  const allowed = !enforceBudget || (!dailyExceeded && !monthlyExceeded);
+
+  if (!allowed && (options?.throwOnExceeded ?? true)) {
+    throw new HttpError(
+      429,
+      dailyExceeded
+        ? `Workspace daily AI token budget exceeded (${dailyUsed}/${dailyLimit} tokens used)`
+        : `Workspace monthly AI token budget exceeded (${monthlyUsed}/${monthlyLimit} tokens used)`,
+    );
+  }
+
+  return {
+    allowed,
+    enforceBudget,
+    dailyUsed,
+    dailyLimit,
+    monthlyUsed,
+    monthlyLimit,
+    estimatedRequestTokens,
+  };
+}
+
+/**
+ * Resolves the workspace embedding configuration + capability check in memory without exposing secrets.
+ */
+export async function getWorkspaceEmbeddingConfig(
+  workspaceId: string,
+): Promise<{
+  config: EmbeddingConfigInput;
+  capability: EmbeddingCapabilityResult;
+}> {
+  const row = await prisma.workspaceAiConfig.findUnique({
+    where: { workspaceId },
+  });
+
+  if (row?.isActive && row.embeddingProvider && row.embeddingModel) {
+    let apiKey: string | null = null;
+    if (
+      hasConfiguredSecret(row) &&
+      (row.embeddingProvider === row.provider ||
+        row.embeddingProvider === AiProviderType.GEMINI ||
+        row.embeddingProvider === AiProviderType.OPENAI)
+    ) {
+      try {
+        apiKey = decryptSecret({
+          encryptedApiKey: row.encryptedApiKey,
+          iv: row.iv,
+          authTag: row.authTag,
+          keyVersion: row.keyVersion,
+        });
+      } catch {
+        apiKey = null;
+      }
+    }
+    const config: EmbeddingConfigInput = {
+      provider: row.embeddingProvider,
+      model: row.embeddingModel,
+      apiKey,
+      baseUrl: row.baseUrl,
+    };
+    const capability = await inspectEmbeddingCapability(config);
+    return { config, capability };
+  }
+
+  const envConfig = resolveEmbeddingConfig(null);
+  const capability = await inspectEmbeddingCapability(envConfig);
+  return { config: envConfig, capability };
+}
+
 /**
  * Resolves the active AI provider for a workspace by decrypting its BYOK config in memory.
- * In demo mode (when Pollinations.ai is enabled by default for synthetic data only),
- * prefers Pollinations.ai first before legacy GEMINI_API_KEY and finally FallbackProvider.
  */
 export async function getWorkspaceAiProvider(
   workspaceId: string,
@@ -176,6 +307,7 @@ export async function getWorkspaceAiProvider(
           encryptedApiKey: config.encryptedApiKey,
           iv: config.iv,
           authTag: config.authTag,
+          keyVersion: config.keyVersion,
         });
         return createAiProvider({
           provider: config.provider,

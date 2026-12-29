@@ -21,10 +21,26 @@ export async function GET(request: Request, context: RouteContext) {
         mimeType: true,
         fileSize: true,
         contentHash: true,
+        storageProvider: true,
+        thumbnailKey: true,
+        scanStatus: true,
+        scanDetail: true,
+        collaborativeContent: true,
+        docVersion: true,
+        snapshotSeq: true,
+        indexedDocVersion: true,
+        indexingStatus: true,
         createdAt: true,
+        updatedAt: true,
         chunks: {
           orderBy: { ordinal: "asc" },
-          select: { id: true, ordinal: true, content: true },
+          select: {
+            id: true,
+            ordinal: true,
+            content: true,
+            sectionTitle: true,
+            headingPath: true,
+          },
         },
       },
     });
@@ -43,11 +59,19 @@ export async function DELETE(request: Request, context: RouteContext) {
 
     const existing = await prisma.workspaceDocument.findFirst({
       where: { id: documentId, workspaceId: workspace.id },
-      select: { id: true, title: true, fileName: true },
+      select: {
+        id: true,
+        title: true,
+        fileName: true,
+        storageKey: true,
+        thumbnailKey: true,
+      },
     });
     if (!existing) throw new HttpError(404, "Document not found");
 
     await prisma.$transaction(async (tx) => {
+      await tx.documentUpdate.deleteMany({ where: { documentId: existing.id } });
+      await tx.documentSnapshot.deleteMany({ where: { documentId: existing.id } });
       await tx.documentChunk.deleteMany({ where: { documentId: existing.id } });
       await tx.workspaceDocument.delete({ where: { id: existing.id } });
       await tx.auditEvent.create({
@@ -65,6 +89,10 @@ export async function DELETE(request: Request, context: RouteContext) {
         },
       });
     });
+
+    const { deleteObject } = await import("@/lib/storage");
+    if (existing.storageKey) await deleteObject(existing.storageKey);
+    if (existing.thumbnailKey) await deleteObject(existing.thumbnailKey);
 
     return Response.json({ ok: true, id: existing.id });
   });

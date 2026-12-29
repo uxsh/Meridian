@@ -66,58 +66,63 @@ enum ActorType {
 }
 
 model User {
-  id               String              @id @default(cuid())
-  email            String              @unique
-  displayName      String
-  passwordHash     String
-  totpEnabled      Boolean             @default(false)
-  totpSecretEnc    String?
-  totpIv           String?
-  totpAuthTag      String?
-  sessionVersion   Int                 @default(1)
-  memberships      Membership[]
-  messages         Message[]
-  updatedAiConfigs WorkspaceAiConfig[] @relation("AiConfigUpdatedBy")
-  createdChannels  Channel[]           @relation("ChannelCreatedBy")
-  channelMembers   ChannelMember[]
-  reactions        MessageReaction[]
-  readStates       ChannelReadState[]
-  savedItems       SavedItem[]
-  mentions         MessageMention[]
-  reminders        Reminder[]
-  sessions         UserSession[]
-  authTokens       AuthToken[]
-  createdAt        DateTime            @default(now())
+  id                String              @id @default(cuid())
+  email             String              @unique
+  displayName       String
+  passwordHash      String
+  totpEnabled       Boolean             @default(false)
+  totpSecretEnc     String?
+  totpIv            String?
+  totpAuthTag       String?
+  totpKeyVersion    Int                 @default(1)
+  sessionVersion    Int                 @default(1)
+  memberships       Membership[]
+  messages          Message[]
+  updatedAiConfigs  WorkspaceAiConfig[] @relation("AiConfigUpdatedBy")
+  createdChannels   Channel[]           @relation("ChannelCreatedBy")
+  channelMembers    ChannelMember[]
+  reactions         MessageReaction[]
+  readStates        ChannelReadState[]
+  savedItems        SavedItem[]
+  mentions          MessageMention[]
+  reminders         Reminder[]
+  sessions          UserSession[]
+  authTokens        AuthToken[]
+  documentSnapshots DocumentSnapshot[]
+  createdAt         DateTime            @default(now())
 }
 
 model Workspace {
-  id                          String              @id @default(cuid())
-  name                        String
-  slug                        String              @unique
-  retentionDays               Int?
-  defaultReadOnlyForViewers   Boolean             @default(false)
-  createdAt                   DateTime            @default(now())
-  members                     Membership[]
-  projects                    Project[]
-  tasks                       Task[]
-  documents                   WorkspaceDocument[]
-  proposals                   AgentProposal[]
-  audit                       AuditEvent[]
-  aiConfig                    WorkspaceAiConfig?
-  aiUsageLogs                 AiUsageLog[]
-  channels                    Channel[]
-  channelMembers              ChannelMember[]
-  messages                    Message[]
-  reactions                   MessageReaction[]
-  readStates                  ChannelReadState[]
-  savedItems                  SavedItem[]
-  mentions                    MessageMention[]
-  reminders                   Reminder[]
-  customEmojis                CustomEmoji[]
-  authTokens                  AuthToken[]
-  webhooks                    OutgoingWebhook[]
-  botTokens                   BotToken[]
-  sessions                    UserSession[]
+  id                        String              @id @default(cuid())
+  name                      String
+  slug                      String              @unique
+  retentionDays             Int?
+  defaultReadOnlyForViewers Boolean             @default(false)
+  createdAt                 DateTime            @default(now())
+  members                   Membership[]
+  projects                  Project[]
+  tasks                     Task[]
+  documents                 WorkspaceDocument[]
+  documentUpdates           DocumentUpdate[]
+  documentSnapshots         DocumentSnapshot[]
+  proposals                 AgentProposal[]
+  audit                     AuditEvent[]
+  aiConfig                  WorkspaceAiConfig?
+  aiUsageLogs               AiUsageLog[]
+  channels                  Channel[]
+  channelMembers            ChannelMember[]
+  messages                  Message[]
+  reactions                 MessageReaction[]
+  readStates                ChannelReadState[]
+  savedItems                SavedItem[]
+  mentions                  MessageMention[]
+  reminders                 Reminder[]
+  customEmojis              CustomEmoji[]
+  authTokens                AuthToken[]
+  webhooks                  OutgoingWebhook[]
+  webhookDeliveries         WebhookDelivery[]
+  botTokens                 BotToken[]
+  sessions                  UserSession[]
 }
 
 model Membership {
@@ -180,35 +185,97 @@ model TaskDependency {
 }
 
 model WorkspaceDocument {
-  id          String          @id @default(cuid())
-  workspaceId String
-  title       String
-  kind        DocumentKind
-  source      String?
-  fileName    String?
-  mimeType    String?
-  fileSize    Int?
-  fileData    String?
-  contentHash String
-  createdAt   DateTime        @default(now())
-  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  chunks      DocumentChunk[]
-  savedBy     SavedItem[]
+  id                    String             @id @default(cuid())
+  workspaceId           String
+  title                 String
+  kind                  DocumentKind
+  source                String?
+  channelId             String?
+  fileName              String?
+  mimeType              String?
+  fileSize              Int?
+  fileData              String?
+  storageKey            String?
+  storageProvider       String?
+  thumbnailKey          String?
+  scanStatus            String             @default("VERIFIED")
+  scanDetail            String?
+  scannedAt             DateTime?
+  collaborativeContent  String?
+  docVersion            Int                @default(1)
+  snapshotSeq           Int                @default(0)
+  indexedDocVersion     Int                @default(0)
+  indexedEmbeddingModel String?
+  indexedEmbeddingDims  Int?
+  indexingStatus        String             @default("IDLE")
+  contentHash           String
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  workspace             Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  chunks                DocumentChunk[]
+  updates               DocumentUpdate[]
+  snapshots             DocumentSnapshot[]
+  savedBy               SavedItem[]
 
   @@unique([workspaceId, contentHash])
   @@index([workspaceId, createdAt])
+  @@index([workspaceId, channelId])
 }
 
 model DocumentChunk {
-  id         String            @id @default(cuid())
-  documentId String
-  ordinal    Int
-  content    String
-  searchText String
-  document   WorkspaceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  id              String                    @id @default(cuid())
+  documentId      String
+  ordinal         Int
+  content         String
+  searchText      String
+  sectionTitle    String?
+  headingPath     String[]                  @default([])
+  parentChunkId   String?
+  tokenCount      Int                       @default(0)
+  embedding       Unsupported("vector(768)")?
+  embeddingModel  String?
+  embeddingDims   Int?
+  searchVector    Unsupported("tsvector")?
+  document        WorkspaceDocument         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  parentChunk     DocumentChunk?            @relation("ChunkHierarchy", fields: [parentChunkId], references: [id], onDelete: SetNull)
+  childChunks     DocumentChunk[]           @relation("ChunkHierarchy")
 
   @@unique([documentId, ordinal])
   @@index([documentId])
+}
+
+model DocumentUpdate {
+  id          String            @id @default(cuid())
+  documentId  String
+  workspaceId String
+  docVersion  Int
+  authorId    String?
+  updateData  Bytes
+  createdAt   DateTime          @default(now())
+  document    WorkspaceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, docVersion])
+  @@index([workspaceId, documentId, docVersion])
+}
+
+model DocumentSnapshot {
+  id          String            @id @default(cuid())
+  documentId  String
+  workspaceId String
+  snapshotSeq Int
+  docVersion  Int
+  label       String
+  authorId    String
+  yjsState    Bytes
+  textContent String
+  createdAt   DateTime          @default(now())
+  document    WorkspaceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  author      User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, snapshotSeq])
+  @@index([workspaceId, documentId, snapshotSeq])
 }
 
 model AgentProposal {
@@ -246,24 +313,34 @@ model AuditEvent {
   proposal    AgentProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, createdAt])
+  @@index([workspaceId, createdAt, id])
   @@index([proposalId])
 }
 
 model WorkspaceAiConfig {
-  id              String         @id @default(cuid())
-  workspaceId     String         @unique
-  provider        AiProviderType
-  model           String
-  baseUrl         String?
-  encryptedApiKey String         @default("")
-  iv              String         @default("")
-  authTag         String         @default("")
-  isActive        Boolean        @default(true)
-  updatedById     String
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  workspace       Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  updatedBy       User           @relation("AiConfigUpdatedBy", fields: [updatedById], references: [id], onDelete: Cascade)
+  id                     String          @id @default(cuid())
+  workspaceId            String          @unique
+  provider               AiProviderType
+  model                  String
+  baseUrl                String?
+  encryptedApiKey        String          @default("")
+  iv                     String          @default("")
+  authTag                String          @default("")
+  keyVersion             Int             @default(1)
+  embeddingProvider      AiProviderType?
+  embeddingModel         String?
+  embeddingDims          Int?
+  embeddingCompatibility String          @default("lexical_fallback")
+  embeddingWarning       String?
+  monthlyTokenBudget     Int?
+  dailyTokenBudget       Int?
+  enforceBudget          Boolean         @default(false)
+  isActive               Boolean         @default(true)
+  updatedById            String
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  workspace              Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  updatedBy              User            @relation("AiConfigUpdatedBy", fields: [updatedById], references: [id], onDelete: Cascade)
 }
 
 model AiUsageLog {
@@ -322,7 +399,7 @@ model ChannelMember {
 }
 
 model Message {
-  id                   String            @id @default(cuid())
+  id                   String                    @id @default(cuid())
   channelId            String
   workspaceId          String
   authorId             String
@@ -337,20 +414,24 @@ model Message {
   pinnedById           String?
   editedAt             DateTime?
   deletedAt            DateTime?
-  createdAt            DateTime          @default(now())
-  updatedAt            DateTime          @updatedAt
-  channel              Channel           @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  workspace            Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  author               User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  parent               Message?          @relation("MessageThread", fields: [parentId], references: [id], onDelete: Cascade)
-  replies              Message[]         @relation("MessageThread")
+  searchVector         Unsupported("tsvector")?
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+  channel              Channel                   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  workspace            Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  author               User                      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent               Message?                  @relation("MessageThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies              Message[]                 @relation("MessageThread")
   reactions            MessageReaction[]
   mentions             MessageMention[]
   savedBy              SavedItem[]
 
   @@index([workspaceId, createdAt])
+  @@index([workspaceId, createdAt, id])
   @@index([channelId, createdAt])
+  @@index([channelId, createdAt, id])
   @@index([parentId, createdAt])
+  @@index([parentId, createdAt, id])
   @@index([deliverAt, deliveredAt])
 }
 
@@ -415,6 +496,7 @@ model MessageMention {
 
   @@unique([messageId, userId])
   @@index([workspaceId, userId, readAt])
+  @@index([workspaceId, userId, createdAt, id])
 }
 
 model Reminder {
@@ -435,31 +517,34 @@ model Reminder {
 }
 
 model CustomEmoji {
-  id          String    @id @default(cuid())
-  workspaceId String
-  shortcode   String
-  mimeType    String
-  imageData   String
-  createdById String
-  createdAt   DateTime  @default(now())
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id              String    @id @default(cuid())
+  workspaceId     String
+  shortcode       String
+  mimeType        String
+  imageData       String?
+  storageKey      String?
+  storageProvider String?
+  scanStatus      String    @default("VERIFIED")
+  createdById     String
+  createdAt       DateTime  @default(now())
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@unique([workspaceId, shortcode])
   @@index([workspaceId])
 }
 
 model AuthToken {
-  id          String    @id @default(cuid())
+  id          String     @id @default(cuid())
   workspaceId String?
   userId      String?
   email       String
   purpose     String
   role        String?
-  tokenHash   String    @unique
+  tokenHash   String     @unique
   expiresAt   DateTime
   usedAt      DateTime?
   createdById String?
-  createdAt   DateTime  @default(now())
+  createdAt   DateTime   @default(now())
   workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user        User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -468,22 +553,52 @@ model AuthToken {
 }
 
 model OutgoingWebhook {
-  id               String    @id @default(cuid())
-  workspaceId      String
-  name             String
-  url              String
-  secretEnc        String
-  secretIv         String
-  secretAuthTag    String
-  events           String[]
-  isActive         Boolean   @default(true)
-  lastStatus       Int?
-  lastTriggeredAt  DateTime?
-  createdById      String
-  createdAt        DateTime  @default(now())
-  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id                    String            @id @default(cuid())
+  workspaceId           String
+  name                  String
+  url                   String
+  secretEnc             String
+  secretIv              String
+  secretAuthTag         String
+  keyVersion            Int               @default(1)
+  previousSecretEnc     String?
+  previousSecretIv      String?
+  previousSecretAuthTag String?
+  previousKeyVersion    Int?
+  secretRotatedAt       DateTime?
+  events                String[]
+  isActive              Boolean           @default(true)
+  lastStatus            Int?
+  lastTriggeredAt       DateTime?
+  createdById           String
+  createdAt             DateTime          @default(now())
+  workspace             Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries            WebhookDelivery[]
 
   @@index([workspaceId])
+}
+
+model WebhookDelivery {
+  id             String          @id @default(cuid())
+  workspaceId    String
+  webhookId      String
+  eventName      String
+  payload        Json
+  attempt        Int             @default(0)
+  maxAttempts    Int             @default(5)
+  status         String          @default("PENDING")
+  httpStatus     Int?
+  errorMessage   String?
+  nextRetryAt    DateTime?
+  deadLetteredAt DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  webhook        OutgoingWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status, createdAt])
+  @@index([webhookId, createdAt])
 }
 
 model BotToken {
@@ -503,13 +618,13 @@ model BotToken {
 }
 
 model UserSession {
-  id          String    @id @default(cuid())
+  id          String     @id @default(cuid())
   userId      String
   workspaceId String?
   userAgent   String?
   ipHash      String?
-  createdAt   DateTime  @default(now())
-  lastSeenAt  DateTime  @default(now())
+  createdAt   DateTime   @default(now())
+  lastSeenAt  DateTime   @default(now())
   expiresAt   DateTime
   revokedAt   DateTime?
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)

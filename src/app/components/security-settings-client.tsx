@@ -21,6 +21,20 @@ type WebhookRow = {
   isActive: boolean;
   lastStatus: number | null;
   lastTriggeredAt: string | null;
+  secretRotatedAt?: string | null;
+};
+
+type WebhookDeliveryRow = {
+  id: string;
+  webhookId: string;
+  webhookName: string;
+  eventName: string;
+  attempt: number;
+  maxAttempts: number;
+  status: string;
+  httpStatus: number | null;
+  errorMessage: string | null;
+  createdAt: string;
 };
 
 type BotTokenRow = {
@@ -81,6 +95,7 @@ export function SecuritySettingsClient({
   const [revealedLink, setRevealedLink] = useState("");
 
   const [webhooks, setWebhooks] = useState<WebhookRow[]>([]);
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryRow[]>([]);
   const [hookName, setHookName] = useState("");
   const [hookUrl, setHookUrl] = useState("");
   const [hookEvents, setHookEvents] = useState<string[]>(["MESSAGE_CREATED", "TASK_CREATED"]);
@@ -96,10 +111,11 @@ export function SecuritySettingsClient({
 
   async function loadAdmin() {
     if (!isAdmin) return;
-    const [govRes, tokRes, whRes, botRes, sesRes] = await Promise.all([
+    const [govRes, tokRes, whRes, delRes, botRes, sesRes] = await Promise.all([
       fetch(`/api/w/${slug}/governance`),
       fetch(`/api/w/${slug}/auth-tokens`),
       fetch(`/api/w/${slug}/webhooks`),
+      fetch(`/api/w/${slug}/webhooks/deliveries`),
       fetch(`/api/w/${slug}/bot-tokens`),
       fetch(`/api/w/${slug}/sessions`),
     ]);
@@ -117,6 +133,10 @@ export function SecuritySettingsClient({
       const d = (await whRes.json()) as { webhooks: WebhookRow[] };
       setWebhooks(d.webhooks ?? []);
     }
+    if (delRes.ok) {
+      const d = (await delRes.json()) as { deliveries: WebhookDeliveryRow[] };
+      setDeliveries(d.deliveries ?? []);
+    }
     if (botRes.ok) {
       const d = (await botRes.json()) as { tokens: BotTokenRow[] };
       setBotTokens(d.tokens ?? []);
@@ -131,10 +151,11 @@ export function SecuritySettingsClient({
     if (!isAdmin) return;
     let cancelled = false;
     async function run() {
-      const [govRes, tokRes, whRes, botRes, sesRes] = await Promise.all([
+      const [govRes, tokRes, whRes, delRes, botRes, sesRes] = await Promise.all([
         fetch(`/api/w/${slug}/governance`),
         fetch(`/api/w/${slug}/auth-tokens`),
         fetch(`/api/w/${slug}/webhooks`),
+        fetch(`/api/w/${slug}/webhooks/deliveries`),
         fetch(`/api/w/${slug}/bot-tokens`),
         fetch(`/api/w/${slug}/sessions`),
       ]);
@@ -152,6 +173,10 @@ export function SecuritySettingsClient({
       if (whRes.ok) {
         const d = (await whRes.json()) as { webhooks: WebhookRow[] };
         setWebhooks(d.webhooks ?? []);
+      }
+      if (delRes.ok) {
+        const d = (await delRes.json()) as { deliveries: WebhookDeliveryRow[] };
+        setDeliveries(d.deliveries ?? []);
       }
       if (botRes.ok) {
         const d = (await botRes.json()) as { tokens: BotTokenRow[] };
@@ -277,6 +302,45 @@ export function SecuritySettingsClient({
     setRevealedHookSecret(d.signingSecret ?? "");
     setHookName("");
     setHookUrl("");
+    void loadAdmin();
+  }
+
+  async function rotateSecret(webhookId: string) {
+    setError("");
+    setNotice("");
+    const res = await fetch(`/api/w/${slug}/webhooks`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: webhookId, action: "rotate" }),
+    });
+    const d = (await res.json()) as { signingSecret?: string; error?: string };
+    if (!res.ok) {
+      setError(d.error ?? "Could not rotate webhook secret.");
+      return;
+    }
+    setRevealedHookSecret(d.signingSecret ?? "");
+    setNotice("Webhook signing secret rotated. Previous secret stays valid for 24 hours.");
+    void loadAdmin();
+  }
+
+  async function replayDelivery(deliveryId: string) {
+    setError("");
+    setNotice("");
+    const res = await fetch(`/api/w/${slug}/webhooks/deliveries`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deliveryId }),
+    });
+    const d = (await res.json()) as { status?: string; errorMessage?: string; error?: string };
+    if (!res.ok) {
+      setError(d.error ?? "Could not replay delivery.");
+      return;
+    }
+    setNotice(
+      d.status === "DELIVERED"
+        ? "Webhook delivery replayed successfully."
+        : `Replay finished with status ${d.status ?? "FAILED"}${d.errorMessage ? `: ${d.errorMessage}` : ""}.`,
+    );
     void loadAdmin();
   }
 
@@ -538,22 +602,67 @@ export function SecuritySettingsClient({
                         <td style={{ fontSize: 11.5 }}>{w.events.join(", ")}</td>
                         <td className="tabular">{w.lastStatus ?? "—"}</td>
                         <td>
-                          <button
-                            type="button"
-                            className="small-button reject"
-                            onClick={() => void fetch(`/api/w/${slug}/webhooks`, {
-                              method: "DELETE",
-                              headers: { "content-type": "application/json" },
-                              body: JSON.stringify({ id: w.id }),
-                            }).then(() => loadAdmin())}
-                          >
-                            Remove
-                          </button>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="small-button"
+                              onClick={() => void rotateSecret(w.id)}
+                            >
+                              Rotate secret
+                            </button>
+                            <button
+                              type="button"
+                              className="small-button reject"
+                              onClick={() => void fetch(`/api/w/${slug}/webhooks`, {
+                                method: "DELETE",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify({ id: w.id }),
+                              }).then(() => loadAdmin())}
+                            >
+                              Remove
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {deliveries.length > 0 && (
+              <div className="stack" style={{ gap: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 13.5 }}>Recent webhook deliveries &amp; dead-letter log</h3>
+                <div className="table-scroll">
+                  <table className="audit-table">
+                    <thead><tr><th>Webhook</th><th>Event</th><th>Status</th><th>Attempts</th><th>Time</th><th /></tr></thead>
+                    <tbody>
+                      {deliveries.slice(0, 15).map((d) => (
+                        <tr key={d.id}>
+                          <td>{d.webhookName}</td>
+                          <td style={{ fontSize: 11.5 }}>{d.eventName}</td>
+                          <td style={{ fontSize: 11.5 }}>
+                            {d.status}
+                            {d.httpStatus ? ` (${d.httpStatus})` : ""}
+                            {d.errorMessage ? ` — ${d.errorMessage.slice(0, 60)}` : ""}
+                          </td>
+                          <td className="tabular">{d.attempt}/{d.maxAttempts}</td>
+                          <td className="tabular" style={{ fontSize: 11.5 }}>{formatDateTime(d.createdAt)}</td>
+                          <td>
+                            {(d.status === "FAILED" || d.status === "DEAD") && (
+                              <button
+                                type="button"
+                                className="small-button"
+                                onClick={() => void replayDelivery(d.id)}
+                              >
+                                Replay
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </section>

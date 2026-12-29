@@ -1,9 +1,11 @@
 import { AiProviderType, WorkspaceRole } from "@prisma/client";
 import { apiHandler } from "@/lib/api";
-import { encryptSecret, hasConfiguredSecret } from "@/lib/crypto";
+import { inspectEmbeddingCapability } from "@/lib/ai/embeddings";
+import { decryptSecret, encryptSecret, hasConfiguredSecret } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
 import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { enqueue } from "@/lib/queue";
 import { requireRole } from "@/lib/tenant";
 import { aiConfigUpdateSchema } from "@/lib/validation";
 
@@ -17,7 +19,16 @@ function serializeConfig(
     encryptedApiKey: string;
     iv: string;
     authTag: string;
+    keyVersion: number;
     isActive: boolean;
+    embeddingProvider: AiProviderType | null;
+    embeddingModel: string | null;
+    embeddingDims: number | null;
+    embeddingCompatibility: string;
+    embeddingWarning: string | null;
+    dailyTokenBudget: number | null;
+    monthlyTokenBudget: number | null;
+    enforceBudget: boolean;
     updatedAt: Date;
   } | null,
 ) {
@@ -29,6 +40,16 @@ function serializeConfig(
       baseUrl: null,
       isActive: false,
       maskedKey: null,
+      keyVersion: 1,
+      embeddingProvider: null,
+      embeddingModel: null,
+      embeddingDims: null,
+      embeddingCompatibility: "lexical_fallback",
+      embeddingWarning:
+        "No embedding model configured. Knowledge search operates in tsvector lexical retrieval mode.",
+      dailyTokenBudget: null,
+      monthlyTokenBudget: null,
+      enforceBudget: false,
       updatedAt: null,
     };
   }
@@ -46,6 +67,15 @@ function serializeConfig(
         : hasKey
           ? "Configured ••••"
           : null,
+    keyVersion: config.keyVersion,
+    embeddingProvider: config.embeddingProvider,
+    embeddingModel: config.embeddingModel,
+    embeddingDims: config.embeddingDims,
+    embeddingCompatibility: config.embeddingCompatibility,
+    embeddingWarning: config.embeddingWarning,
+    dailyTokenBudget: config.dailyTokenBudget,
+    monthlyTokenBudget: config.monthlyTokenBudget,
+    enforceBudget: config.enforceBudget,
     updatedAt: config.updatedAt.toISOString(),
   };
 }
@@ -108,13 +138,16 @@ export async function PUT(request: Request, context: RouteContext) {
       encryptedApiKey: "",
       iv: "",
       authTag: "",
+      keyVersion: 1,
     };
     let keyChanged = false;
+    let plaintextKeyForCheck = "";
 
     if (!isKeyless) {
       if (suppliedKey) {
         try {
           secretFields = encryptSecret(suppliedKey);
+          plaintextKeyForCheck = suppliedKey;
           keyChanged = true;
         } catch {
           throw new HttpError(
@@ -127,7 +160,18 @@ export async function PUT(request: Request, context: RouteContext) {
           encryptedApiKey: existing.encryptedApiKey,
           iv: existing.iv,
           authTag: existing.authTag,
+          keyVersion: existing.keyVersion,
         };
+        try {
+          plaintextKeyForCheck = decryptSecret({
+            encryptedApiKey: existing.encryptedApiKey,
+            iv: existing.iv,
+            authTag: existing.authTag,
+            keyVersion: existing.keyVersion,
+          });
+        } catch {
+          plaintextKeyForCheck = "";
+        }
       } else {
         throw new HttpError(
           400,
@@ -140,6 +184,22 @@ export async function PUT(request: Request, context: RouteContext) {
       ? input.baseUrl?.trim() || "http://localhost:11434"
       : input.baseUrl?.trim() || null;
     const isActive = input.isActive ?? true;
+
+    const embeddingProvider = input.embeddingProvider ?? null;
+    const embeddingModel = input.embeddingModel?.trim() || null;
+    const capability = await inspectEmbeddingCapability({
+      provider: embeddingProvider,
+      model: embeddingModel,
+      apiKey:
+        embeddingProvider === input.provider || !embeddingProvider
+          ? plaintextKeyForCheck
+          : null,
+      baseUrl,
+    });
+
+    const embeddingChanged =
+      (existing?.embeddingProvider ?? null) !== (capability.provider ?? null) ||
+      (existing?.embeddingModel ?? null) !== (capability.model ?? null);
 
     const action = !existing
       ? "AI_KEY_CONFIGURED"
@@ -158,7 +218,16 @@ export async function PUT(request: Request, context: RouteContext) {
           encryptedApiKey: secretFields.encryptedApiKey,
           iv: secretFields.iv,
           authTag: secretFields.authTag,
+          keyVersion: secretFields.keyVersion,
           isActive,
+          embeddingProvider: capability.provider,
+          embeddingModel: capability.model,
+          embeddingDims: capability.compatible ? 768 : null,
+          embeddingCompatibility: capability.compatibility,
+          embeddingWarning: capability.warning,
+          dailyTokenBudget: input.dailyTokenBudget ?? null,
+          monthlyTokenBudget: input.monthlyTokenBudget ?? null,
+          enforceBudget: input.enforceBudget ?? false,
           updatedById: user.id,
         },
         update: {
@@ -168,7 +237,16 @@ export async function PUT(request: Request, context: RouteContext) {
           encryptedApiKey: secretFields.encryptedApiKey,
           iv: secretFields.iv,
           authTag: secretFields.authTag,
+          keyVersion: secretFields.keyVersion,
           isActive,
+          embeddingProvider: capability.provider,
+          embeddingModel: capability.model,
+          embeddingDims: capability.compatible ? 768 : null,
+          embeddingCompatibility: capability.compatibility,
+          embeddingWarning: capability.warning,
+          dailyTokenBudget: input.dailyTokenBudget ?? null,
+          monthlyTokenBudget: input.monthlyTokenBudget ?? null,
+          enforceBudget: input.enforceBudget ?? false,
           updatedById: user.id,
         },
       });
@@ -187,6 +265,8 @@ export async function PUT(request: Request, context: RouteContext) {
                 baseUrl: existing.baseUrl,
                 isActive: existing.isActive,
                 keyConfigured: hadKey,
+                embeddingProvider: existing.embeddingProvider,
+                embeddingModel: existing.embeddingModel,
               }
             : undefined,
           afterJson: {
@@ -195,12 +275,24 @@ export async function PUT(request: Request, context: RouteContext) {
             baseUrl: config.baseUrl,
             isActive: config.isActive,
             keyConfigured: hasConfiguredSecret(config),
+            embeddingProvider: config.embeddingProvider,
+            embeddingModel: config.embeddingModel,
+            embeddingCompatibility: config.embeddingCompatibility,
           },
         },
       });
 
       return config;
     });
+
+    if (embeddingChanged) {
+      await enqueue({
+        workspaceId: workspace.id,
+        jobType: "REINDEX_WORKSPACE_EMBEDDINGS",
+        payload: {},
+        requestId,
+      });
+    }
 
     return Response.json({ config: serializeConfig(saved) });
   });

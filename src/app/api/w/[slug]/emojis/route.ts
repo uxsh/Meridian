@@ -3,7 +3,14 @@ import { z } from "zod";
 import { apiHandler } from "@/lib/api";
 import { validateUploadedFile } from "@/lib/documents";
 import { HttpError } from "@/lib/errors";
+import { scanBufferForThreats } from "@/lib/media-scan";
 import { prisma } from "@/lib/prisma";
+import {
+  buildStorageKey,
+  deleteObject,
+  getObject,
+  putObject,
+} from "@/lib/storage";
 import { requireRole, requireWorkspace } from "@/lib/tenant";
 
 type RouteContext = { params: Promise<{ slug: string }> };
@@ -13,9 +20,26 @@ const shortcodeSchema = z
   .string()
   .trim()
   .toLowerCase()
-  .regex(/^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$/, "Shortcode must be 3-30 chars (letters, numbers, _, -)");
+  .regex(
+    /^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$/,
+    "Shortcode must be 3-30 chars (letters, numbers, _, -)",
+  );
 
 const deleteSchema = z.object({ id: z.string().min(1) });
+
+async function resolveEmojiDataUrl(row: {
+  imageData: string | null;
+  storageKey: string | null;
+  mimeType: string;
+}): Promise<string> {
+  if (row.storageKey) {
+    const obj = await getObject(row.storageKey);
+    if (obj) {
+      return `data:${row.mimeType};base64,${obj.buffer.toString("base64")}`;
+    }
+  }
+  return `data:${row.mimeType};base64,${row.imageData ?? ""}`;
+}
 
 export async function GET(request: Request, context: RouteContext) {
   return apiHandler(request, async () => {
@@ -25,15 +49,16 @@ export async function GET(request: Request, context: RouteContext) {
       where: { workspaceId: workspace.id },
       orderBy: { shortcode: "asc" },
     });
-    return Response.json({
-      emojis: rows.map((row) => ({
+    const emojis = await Promise.all(
+      rows.map(async (row) => ({
         id: row.id,
         shortcode: row.shortcode,
         mimeType: row.mimeType,
-        dataUrl: `data:${row.mimeType};base64,${row.imageData}`,
+        dataUrl: await resolveEmojiDataUrl(row),
         createdById: row.createdById,
       })),
-    });
+    );
+    return Response.json({ emojis });
   });
 }
 
@@ -69,6 +94,15 @@ export async function POST(request: Request, context: RouteContext) {
       throw new HttpError(400, "Custom emojis must be PNG, JPEG, or WebP images.");
     }
 
+    const scan = scanBufferForThreats(
+      validated.safeName,
+      validated.mimeType,
+      bytes,
+    );
+    if (scan.status === "QUARANTINED") {
+      throw new HttpError(400, `Emoji rejected: ${scan.detail}`);
+    }
+
     const existing = await prisma.customEmoji.findUnique({
       where: { workspaceId_shortcode: { workspaceId: workspace.id, shortcode } },
     });
@@ -76,12 +110,18 @@ export async function POST(request: Request, context: RouteContext) {
       throw new HttpError(409, `:${shortcode}: already exists in this workspace.`);
     }
 
+    const targetKey = buildStorageKey(workspace.id, "emojis", `${shortcode}-${validated.safeName}`);
+    const stored = await putObject(targetKey, bytes, validated.mimeType);
+
     const created = await prisma.customEmoji.create({
       data: {
         workspaceId: workspace.id,
         shortcode,
         mimeType: validated.mimeType,
-        imageData: bytes.toString("base64"),
+        imageData: null,
+        storageKey: stored.key,
+        storageProvider: stored.provider,
+        scanStatus: "CLEAN",
         createdById: user.id,
       },
     });
@@ -93,7 +133,7 @@ export async function POST(request: Request, context: RouteContext) {
         actorId: user.id,
         requestId,
         action: "CUSTOM_EMOJI_CREATED",
-        afterJson: { shortcode },
+        afterJson: { shortcode, storageProvider: stored.provider },
       },
     });
 
@@ -103,7 +143,7 @@ export async function POST(request: Request, context: RouteContext) {
           id: created.id,
           shortcode: created.shortcode,
           mimeType: created.mimeType,
-          dataUrl: `data:${created.mimeType};base64,${created.imageData}`,
+          dataUrl: `data:${created.mimeType};base64,${bytes.toString("base64")}`,
           createdById: created.createdById,
         },
       },
@@ -128,6 +168,9 @@ export async function DELETE(request: Request, context: RouteContext) {
     }
 
     await prisma.customEmoji.delete({ where: { id: existing.id } });
+    if (existing.storageKey) {
+      await deleteObject(existing.storageKey);
+    }
     return Response.json({ ok: true });
   });
 }

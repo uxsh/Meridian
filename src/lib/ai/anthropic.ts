@@ -15,6 +15,7 @@ import {
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
@@ -156,6 +157,86 @@ export class AnthropicProvider implements AiProvider {
   async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
     const result = await this.summarizeThreadWithUsage(messages);
     return result.text;
+  }
+
+  async *summarizeThreadStream(
+    messages: ThreadMessageInput[],
+  ): AsyncGenerator<StreamChunk> {
+    if (messages.length === 0) {
+      yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+      return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
+    try {
+      const response = await fetch(ANTHROPIC_API_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": this.apiKey,
+          "anthropic-version": ANTHROPIC_VERSION,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.modelName,
+          max_tokens: 512,
+          stream: true,
+          system: SYSTEM_SUMMARY_INSTRUCTION,
+          messages: [{ role: "user", content: formatThreadTranscript(messages) }],
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const res = await this.summarizeThreadWithUsage(messages);
+        yield { delta: res.text, done: true, usage: res.usage, model: this.modelName };
+        return;
+      }
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!contentType.includes("text/event-stream")) {
+        const body: unknown = await response.json();
+        const text = extractAnthropicText(body)?.trim() || buildFallbackSummary(messages);
+        yield { delta: text, done: true, usage: extractAnthropicUsage(body), model: this.modelName };
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let emitted = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          try {
+            const parsed: unknown = JSON.parse(trimmed.slice(5).trim());
+            if (
+              isRecord(parsed) &&
+              parsed.type === "content_block_delta" &&
+              isRecord(parsed.delta) &&
+              typeof parsed.delta.text === "string"
+            ) {
+              emitted = true;
+              yield { delta: parsed.delta.text, model: this.modelName };
+            }
+          } catch {
+            // Ignore malformed SSE lines.
+          }
+        }
+      }
+      yield {
+        delta: emitted ? "" : buildFallbackSummary(messages),
+        done: true,
+        model: this.modelName,
+      };
+    } catch {
+      yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

@@ -17,6 +17,7 @@ import {
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
@@ -154,6 +155,76 @@ export class OllamaProvider implements AiProvider {
   async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
     const result = await this.summarizeThreadWithUsage(messages);
     return result.text;
+  }
+
+  async *summarizeThreadStream(
+    messages: ThreadMessageInput[],
+  ): AsyncGenerator<StreamChunk> {
+    if (messages.length === 0) {
+      yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+      return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${this.baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.modelName,
+          stream: true,
+          messages: [
+            { role: "system", content: SYSTEM_SUMMARY_INSTRUCTION },
+            { role: "user", content: formatThreadTranscript(messages) },
+          ],
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const res = await this.summarizeThreadWithUsage(messages);
+        yield { delta: res.text, done: true, usage: res.usage, model: this.modelName };
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let emitted = false;
+      let usage: AiTokenUsage | undefined;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            const u = extractOllamaUsage(parsed);
+            if (u) usage = u;
+            const delta = extractOllamaText(parsed);
+            if (delta) {
+              emitted = true;
+              yield { delta, model: this.modelName };
+            }
+          } catch {
+            // Ignore malformed NDJSON lines.
+          }
+        }
+      }
+      yield {
+        delta: emitted ? "" : buildFallbackSummary(messages),
+        done: true,
+        usage,
+        model: this.modelName,
+      };
+    } catch {
+      yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

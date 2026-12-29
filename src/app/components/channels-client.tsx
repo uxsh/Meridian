@@ -86,6 +86,8 @@ export function ChannelsWorkspace({
   activeChannel,
   activeChannelCreatedById = null,
   initialMessages,
+  initialHasMore = false,
+  initialNextCursor = null,
   workspaceMembers = [],
   initialOnlineUserIds = [],
 }: {
@@ -98,12 +100,17 @@ export function ChannelsWorkspace({
   activeChannel: SerializedChannel | null;
   activeChannelCreatedById?: string | null;
   initialMessages: SerializedMessage[];
+  initialHasMore?: boolean;
+  initialNextCursor?: string | null;
   workspaceMembers?: WorkspaceMemberItem[];
   initialOnlineUserIds?: string[];
 }) {
   const router = useRouter();
   const [channels, setChannels] = useState<SerializedChannel[]>(initialChannels);
   const [messages, setMessages] = useState<MessageItem[]>(initialMessages);
+  const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(initialHasMore);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>(initialOnlineUserIds);
   const [composerBody, setComposerBody] = useState(() => {
     if (typeof window === "undefined" || !activeChannel) return "";
@@ -212,6 +219,9 @@ export function ChannelsWorkspace({
   const activeThreadRef = useRef<string | null>(null);
   const seenReplyIdsRef = useRef<Set<string>>(new Set());
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const lastMessageIdRef = useRef<string | null>(
+    initialMessages[initialMessages.length - 1]?.id ?? null,
+  );
 
   useEffect(() => {
     activeThreadRef.current = activeThreadRoot?.id ?? null;
@@ -341,8 +351,40 @@ export function ChannelsWorkspace({
   }, [typingUsers.size]);
 
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length]);
+    const newestId = messages[messages.length - 1]?.id ?? null;
+    if (newestId && newestId !== lastMessageIdRef.current) {
+      lastMessageIdRef.current = newestId;
+      feedEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages]);
+
+  async function handleLoadOlderMessages() {
+    if (!activeChannel || !nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const response = await fetch(
+        `/api/w/${slug}/channels/${activeChannel.slug}/messages?cursor=${encodeURIComponent(nextCursor)}&limit=50`,
+      );
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        messages?: MessageItem[];
+        hasMore?: boolean;
+        nextCursor?: string | null;
+      };
+      const older = data.messages ?? [];
+      if (older.length > 0) {
+        setMessages((current) => {
+          const seen = new Set(current.map((item) => item.id));
+          const uniqueOlder = older.filter((item) => !seen.has(item.id));
+          return [...uniqueOlder, ...current];
+        });
+      }
+      setHasMoreMessages(Boolean(data.hasMore));
+      setNextCursor(data.nextCursor ?? null);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
 
   useEffect(() => {
     if (!activeChannel) return;
@@ -1216,9 +1258,70 @@ export function ChannelsWorkspace({
     setThreadSummary(null);
     try {
       const response = await fetch(
-        `/api/w/${slug}/channels/${activeChannel.slug}/messages/${root.id}/summarize`,
-        { method: "POST" },
+        `/api/w/${slug}/channels/${activeChannel.slug}/messages/${root.id}/summarize?stream=1`,
+        {
+          method: "POST",
+          headers: { accept: "text/event-stream, application/json" },
+        },
       );
+
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        setThreadError(data.error ?? "Could not summarize thread.");
+        return;
+      }
+
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("text/event-stream") && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamedText = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+
+          for (const frame of frames) {
+            const eventLine = frame.split("\n").find((l) => l.startsWith("event:"));
+            const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+            if (!dataLine) continue;
+            const eventName = eventLine?.slice("event:".length).trim() ?? "message";
+            const payload = JSON.parse(dataLine.slice("data:".length).trim()) as {
+              delta?: string;
+              summary?: string;
+              provider?: string;
+              model?: string;
+              usageEstimated?: boolean;
+              error?: string;
+            };
+
+            if (eventName === "delta" && typeof payload.delta === "string") {
+              streamedText += payload.delta;
+              setThreadSummary((prev) => ({
+                text: streamedText,
+                provider: prev?.provider ?? "STREAMING",
+                model: prev?.model ?? "live",
+                usageEstimated: prev?.usageEstimated,
+              }));
+            } else if (eventName === "done") {
+              setThreadSummary({
+                text: payload.summary ?? streamedText,
+                provider: payload.provider ?? "FALLBACK",
+                model: payload.model ?? "deterministic-v1",
+                usageEstimated: payload.usageEstimated,
+              });
+            } else if (eventName === "error") {
+              setThreadError(payload.error ?? "Streaming summary failed.");
+            }
+          }
+        }
+        return;
+      }
+
       const data = (await response.json()) as {
         summary?: string;
         provider?: string;
@@ -1226,7 +1329,7 @@ export function ChannelsWorkspace({
         usageEstimated?: boolean;
         error?: string;
       };
-      if (!response.ok || !data.summary) {
+      if (!data.summary) {
         setThreadError(data.error ?? "Could not summarize thread.");
         return;
       }
@@ -1243,7 +1346,7 @@ export function ChannelsWorkspace({
     }
   }
 
-  async function handleDraftProposal(target?: MessageItem) {
+  async function handleDraftProposal(target?: MessageItem, multiStep = false) {
     const root = target ?? activeThreadRoot;
     if (!activeChannel || !root || !canPost) return;
     if (target && target.id !== activeThreadRoot?.id) {
@@ -1255,7 +1358,11 @@ export function ChannelsWorkspace({
     try {
       const response = await fetch(
         `/api/w/${slug}/channels/${activeChannel.slug}/messages/${root.id}/draft-proposal`,
-        { method: "POST" },
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ multiStep }),
+        },
       );
       const data = (await response.json()) as {
         proposal?: {
@@ -1611,6 +1718,18 @@ export function ChannelsWorkspace({
             )}
 
             <div className="message-feed" aria-label="Channel messages">
+              {hasMoreMessages && nextCursor && (
+                <div style={{ display: "flex", justifyContent: "center", padding: "8px 0 4px" }}>
+                  <button
+                    type="button"
+                    className="small-button"
+                    disabled={loadingOlder}
+                    onClick={() => void handleLoadOlderMessages()}
+                  >
+                    {loadingOlder ? "Loading older messages…" : "Load older messages"}
+                  </button>
+                </div>
+              )}
               {messages.length === 0 ? (
                 <div className="empty-state">
                   No messages in {activeChannelTitle} yet. Start the conversation below.
@@ -2123,20 +2242,30 @@ export function ChannelsWorkspace({
                 {summarizing ? "Summarizing…" : "Summarize thread"}
               </button>
               {canPost && (
-                <button
-                  type="button"
-                  className="small-button approve"
-                  disabled={drafting}
-                  onClick={() => void handleDraftProposal()}
-                >
-                  {drafting ? "Drafting…" : "Draft proposal from thread"}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="small-button approve"
+                    disabled={drafting}
+                    onClick={() => void handleDraftProposal(undefined, false)}
+                  >
+                    {drafting ? "Drafting…" : "Draft proposal from thread"}
+                  </button>
+                  <button
+                    type="button"
+                    className="small-button"
+                    disabled={drafting}
+                    onClick={() => void handleDraftProposal(undefined, true)}
+                  >
+                    Draft multi-step plan
+                  </button>
+                </>
               )}
             </div>
 
             <div className="thread-scroll">
               {threadSummary && (
-                <div className="callout" role="status">
+                <div className="callout summary-stream-box" role="status">
                   <p className="inspector-label">
                     Summary · {threadSummary.provider} ({threadSummary.model})
                     {threadSummary.usageEstimated ? " · est. tokens" : ""}

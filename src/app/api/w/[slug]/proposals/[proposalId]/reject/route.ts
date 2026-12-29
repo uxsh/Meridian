@@ -12,12 +12,14 @@ export async function POST(request: Request, context: RouteContext) {
     const { slug, proposalId } = await context.params;
     const { user, membership, workspace } = await requireWorkspace(slug);
     let reason: string | undefined;
+    let stepId: string | undefined;
     const contentLength = request.headers.get("content-length");
     if (contentLength !== "0") {
       try {
-        const body: unknown = await request.json();
+        const body = (await request.json()) as { reason?: string; stepId?: string };
         const parsed = proposalRejectSchema.parse(body ?? {});
         reason = parsed.reason;
+        stepId = typeof body?.stepId === "string" && body.stepId.trim() ? body.stepId.trim() : undefined;
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
       }
@@ -29,6 +31,7 @@ export async function POST(request: Request, context: RouteContext) {
       requestId,
       role: membership.role,
       reason,
+      stepId,
     });
     return Response.json(result);
   });

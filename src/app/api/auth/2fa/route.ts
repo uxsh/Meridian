@@ -30,6 +30,7 @@ export async function POST(request: Request) {
         totpSecretEnc: encrypted.encryptedApiKey,
         totpIv: encrypted.iv,
         totpAuthTag: encrypted.authTag,
+        totpKeyVersion: encrypted.keyVersion,
       },
     });
 
@@ -50,7 +51,7 @@ export async function PUT(request: Request) {
 
     const record = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { totpSecretEnc: true, totpIv: true, totpAuthTag: true },
+      select: { totpSecretEnc: true, totpIv: true, totpAuthTag: true, totpKeyVersion: true },
     });
     if (!record?.totpSecretEnc || !record.totpIv || !record.totpAuthTag) {
       throw new HttpError(400, "Start 2FA setup first before verifying a code.");
@@ -60,6 +61,7 @@ export async function PUT(request: Request) {
       encryptedApiKey: record.totpSecretEnc,
       iv: record.totpIv,
       authTag: record.totpAuthTag,
+      keyVersion: record.totpKeyVersion,
     });
     if (!verifyTotpCode(secret, input.code)) {
       throw new HttpError(400, "Invalid 6-digit code. Check your authenticator app clock.");
@@ -81,7 +83,7 @@ export async function DELETE(request: Request) {
 
     const record = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { totpEnabled: true, totpSecretEnc: true, totpIv: true, totpAuthTag: true },
+      select: { totpEnabled: true, totpSecretEnc: true, totpIv: true, totpAuthTag: true, totpKeyVersion: true },
     });
     if (!record?.totpEnabled || !record.totpSecretEnc || !record.totpIv || !record.totpAuthTag) {
       throw new HttpError(400, "Two-factor authentication is not currently enabled.");
@@ -91,6 +93,7 @@ export async function DELETE(request: Request) {
       encryptedApiKey: record.totpSecretEnc,
       iv: record.totpIv,
       authTag: record.totpAuthTag,
+      keyVersion: record.totpKeyVersion,
     });
     if (!verifyTotpCode(secret, input.code)) {
       throw new HttpError(400, "Invalid 6-digit code.");
@@ -103,6 +106,7 @@ export async function DELETE(request: Request) {
         totpSecretEnc: null,
         totpIv: null,
         totpAuthTag: null,
+        totpKeyVersion: 1,
       },
     });
     return Response.json({ enabled: false });

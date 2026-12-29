@@ -16,6 +16,7 @@ import {
   type ConnectionTestResult,
   type GenerateProposalInput,
   type ProposalDraft,
+  type StreamChunk,
   type SummarizeThreadResult,
   type ThreadMessageInput,
 } from "@/lib/ai/types";
@@ -166,6 +167,98 @@ export class OpenAiProvider implements AiProvider {
   async summarizeThread(messages: ThreadMessageInput[]): Promise<string> {
     const result = await this.summarizeThreadWithUsage(messages);
     return result.text;
+  }
+
+  async *summarizeThreadStream(
+    messages: ThreadMessageInput[],
+  ): AsyncGenerator<StreamChunk> {
+    if (messages.length === 0) {
+      yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+      return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.modelName,
+          temperature: 0.2,
+          stream: true,
+          messages: [
+            { role: "system", content: SYSTEM_SUMMARY_INSTRUCTION },
+            { role: "user", content: formatThreadTranscript(messages) },
+          ],
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const res = await this.summarizeThreadWithUsage(messages);
+        yield { delta: res.text, done: true, usage: res.usage, model: this.modelName };
+        return;
+      }
+
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!contentType.includes("text/event-stream")) {
+        const body: unknown = await response.json();
+        const text = extractOpenAiContent(body)?.trim() || buildFallbackSummary(messages);
+        yield { delta: text, done: true, usage: extractOpenAiUsage(body), model: this.modelName };
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let emitted = false;
+      let usage: AiTokenUsage | undefined;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payloadStr = trimmed.slice(5).trim();
+          if (payloadStr === "[DONE]") continue;
+          try {
+            const parsed: unknown = JSON.parse(payloadStr);
+            const u = extractOpenAiUsage(parsed);
+            if (u) usage = u;
+            if (
+              isRecord(parsed) &&
+              Array.isArray(parsed.choices) &&
+              isRecord(parsed.choices[0]) &&
+              isRecord(parsed.choices[0].delta) &&
+              typeof parsed.choices[0].delta.content === "string"
+            ) {
+              const delta = parsed.choices[0].delta.content;
+              if (delta) {
+                emitted = true;
+                yield { delta, model: this.modelName };
+              }
+            }
+          } catch {
+            // Ignore malformed SSE chunks.
+          }
+        }
+      }
+      if (!emitted) {
+        yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+      } else {
+        yield { delta: "", done: true, usage, model: this.modelName };
+      }
+    } catch {
+      yield { delta: buildFallbackSummary(messages), done: true, model: this.modelName };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

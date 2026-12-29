@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { RichMessage } from "@/app/components/rich-message";
+import { VirtualList } from "@/app/components/virtual-list";
 import { formatDateTime } from "@/lib/format-date";
 
 type Tab = "mentions" | "threads" | "saved" | "reminders";
@@ -76,7 +77,10 @@ export function ActivityHubClient({ slug }: { slug: string }) {
     ["mentions", "threads", "saved", "reminders"].includes(initialTab) ? initialTab : "mentions",
   );
   const [mentions, setMentions] = useState<MentionRow[]>([]);
+  const [mentionsCursor, setMentionsCursor] = useState<string | null>(null);
   const [threads, setThreads] = useState<ThreadRow[]>([]);
+  const [threadsCursor, setThreadsCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [saved, setSaved] = useState<SavedRow[]>([]);
   const [reminders, setReminders] = useState<ReminderRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -93,12 +97,20 @@ export function ActivityHubClient({ slug }: { slug: string }) {
         fetch(`/api/w/${slug}/reminders`),
       ]);
       if (mRes.ok) {
-        const d = (await mRes.json()) as { mentions: MentionRow[] };
+        const d = (await mRes.json()) as {
+          mentions: MentionRow[];
+          nextCursor?: string | null;
+        };
         setMentions(d.mentions ?? []);
+        setMentionsCursor(d.nextCursor ?? null);
       }
       if (tRes.ok) {
-        const d = (await tRes.json()) as { threads: ThreadRow[] };
+        const d = (await tRes.json()) as {
+          threads: ThreadRow[];
+          nextCursor?: string | null;
+        };
         setThreads(d.threads ?? []);
+        setThreadsCursor(d.nextCursor ?? null);
       }
       if (sRes.ok) {
         const d = (await sRes.json()) as { items: SavedRow[] };
@@ -115,6 +127,54 @@ export function ActivityHubClient({ slug }: { slug: string }) {
     }
   }
 
+  async function loadMoreMentions() {
+    if (!mentionsCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/w/${slug}/mentions?cursor=${encodeURIComponent(mentionsCursor)}`,
+      );
+      if (!res.ok) return;
+      const d = (await res.json()) as {
+        mentions?: MentionRow[];
+        nextCursor?: string | null;
+      };
+      if (d.mentions?.length) {
+        setMentions((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...d.mentions!.filter((m) => !seen.has(m.id))];
+        });
+      }
+      setMentionsCursor(d.nextCursor ?? null);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function loadMoreThreads() {
+    if (!threadsCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/w/${slug}/threads?cursor=${encodeURIComponent(threadsCursor)}`,
+      );
+      if (!res.ok) return;
+      const d = (await res.json()) as {
+        threads?: ThreadRow[];
+        nextCursor?: string | null;
+      };
+      if (d.threads?.length) {
+        setThreads((prev) => {
+          const seen = new Set(prev.map((t) => t.parentId));
+          return [...prev, ...d.threads!.filter((t) => !seen.has(t.parentId))];
+        });
+      }
+      setThreadsCursor(d.nextCursor ?? null);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     async function run() {
@@ -127,12 +187,20 @@ export function ActivityHubClient({ slug }: { slug: string }) {
         ]);
         if (cancelled) return;
         if (mRes.ok) {
-          const d = (await mRes.json()) as { mentions: MentionRow[] };
+          const d = (await mRes.json()) as {
+            mentions: MentionRow[];
+            nextCursor?: string | null;
+          };
           setMentions(d.mentions ?? []);
+          setMentionsCursor(d.nextCursor ?? null);
         }
         if (tRes.ok) {
-          const d = (await tRes.json()) as { threads: ThreadRow[] };
+          const d = (await tRes.json()) as {
+            threads: ThreadRow[];
+            nextCursor?: string | null;
+          };
           setThreads(d.threads ?? []);
+          setThreadsCursor(d.nextCursor ?? null);
         }
         if (sRes.ok) {
           const d = (await sRes.json()) as { items: SavedRow[] };
@@ -287,39 +355,58 @@ export function ActivityHubClient({ slug }: { slug: string }) {
           {mentions.length === 0 ? (
             <div className="empty-state">No @mentions yet. Teammates can ping you in any channel.</div>
           ) : (
-            <div className="doc-list">
-              {mentions.map((m) => (
-                <article className="doc-item" key={m.id}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-                      <strong>{m.authorName}</strong>
-                      <span className="pill">{m.isDirect ? "DM" : `#${m.channelName}`}</span>
-                      {!m.readAt && <span className="pill pill-sapphire">Unread</span>}
-                      <time style={{ fontSize: 12, color: "var(--muted)" }}>
-                        {formatDateTime(m.createdAt)}
-                      </time>
+            <>
+              <VirtualList
+                className="doc-list"
+                items={mentions}
+                getKey={(m) => m.id}
+                ariaLabel="Mentions list"
+                renderItem={(m) => (
+                  <article className="doc-item">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                        <strong>{m.authorName}</strong>
+                        <span className="tabular" style={{ fontSize: 12, color: "var(--muted)" }}>
+                          {m.isDirect ? "DM" : `#${m.channelName}`}
+                          {!m.readAt ? " · Unread" : ""}
+                          {" · "}
+                          {formatDateTime(m.createdAt)}
+                        </span>
+                      </div>
+                      <RichMessage body={m.body} />
                     </div>
-                    <RichMessage body={m.body} />
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
-                    <Link
-                      className="small-button"
-                      href={`/w/${slug}/channels/${m.channelSlug}?msg=${encodeURIComponent(m.parentId ?? m.messageId)}`}
-                      onClick={() => {
-                        if (!m.readAt) void markMentionRead(m.id);
-                      }}
-                    >
-                      Jump to chat
-                    </Link>
-                    {!m.readAt && (
-                      <button type="button" className="small-button" onClick={() => void markMentionRead(m.id)}>
-                        Mark read
-                      </button>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
+                    <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
+                      <Link
+                        className="small-button"
+                        href={`/w/${slug}/channels/${m.channelSlug}?msg=${encodeURIComponent(m.parentId ?? m.messageId)}`}
+                        onClick={() => {
+                          if (!m.readAt) void markMentionRead(m.id);
+                        }}
+                      >
+                        Jump to chat
+                      </Link>
+                      {!m.readAt && (
+                        <button type="button" className="small-button" onClick={() => void markMentionRead(m.id)}>
+                          Mark read
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                )}
+              />
+              {mentionsCursor && (
+                <div style={{ padding: 12, textAlign: "center", borderTop: "1px solid var(--line)" }}>
+                  <button
+                    type="button"
+                    className="small-button"
+                    disabled={loadingMore}
+                    onClick={() => void loadMoreMentions()}
+                  >
+                    {loadingMore ? "Loading…" : "Load older mentions"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       ) : tab === "threads" ? (
@@ -331,35 +418,51 @@ export function ActivityHubClient({ slug }: { slug: string }) {
           {threads.length === 0 ? (
             <div className="empty-state">No active threads across your channels yet.</div>
           ) : (
-            <div className="doc-list">
-              {threads.map((t) => (
-                <article className="doc-item" key={t.parentId}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-                      <span className="pill">{t.isDirect ? "DM" : `#${t.channelName}`}</span>
-                      {t.unreadCount > 0 && (
-                        <span className="pill pill-sapphire">{t.unreadCount} new</span>
-                      )}
-                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                        {t.replyCount} {t.replyCount === 1 ? "reply" : "replies"}
-                      </span>
+            <>
+              <VirtualList
+                className="doc-list"
+                items={threads}
+                getKey={(t) => t.parentId}
+                ariaLabel="Threads list"
+                renderItem={(t) => (
+                  <article className="doc-item">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                        <span className="tabular" style={{ fontSize: 12, color: "var(--muted)" }}>
+                          {t.isDirect ? "DM" : `#${t.channelName}`}
+                          {t.unreadCount > 0 ? ` · ${t.unreadCount} new` : ""}
+                          {` · ${t.replyCount} ${t.replyCount === 1 ? "reply" : "replies"}`}
+                        </span>
+                      </div>
+                      <p style={{ margin: "0 0 4px", fontWeight: 600, color: "var(--ink)" }}>
+                        {t.rootAuthorName}: {t.rootBody.slice(0, 140)}
+                      </p>
+                      <p style={{ margin: 0, fontSize: 12.5, color: "var(--muted)" }}>
+                        Latest from {t.latestAuthorName}: {t.latestBody.slice(0, 120)}
+                      </p>
                     </div>
-                    <p style={{ margin: "0 0 4px", fontWeight: 600, color: "var(--ink)" }}>
-                      {t.rootAuthorName}: {t.rootBody.slice(0, 140)}
-                    </p>
-                    <p style={{ margin: 0, fontSize: 12.5, color: "var(--muted)" }}>
-                      Latest from {t.latestAuthorName}: {t.latestBody.slice(0, 120)}
-                    </p>
-                  </div>
-                  <Link
+                    <Link
+                      className="small-button"
+                      href={`/w/${slug}/channels/${t.channelSlug}?msg=${encodeURIComponent(t.parentId)}`}
+                    >
+                      Open thread
+                    </Link>
+                  </article>
+                )}
+              />
+              {threadsCursor && (
+                <div style={{ padding: 12, textAlign: "center", borderTop: "1px solid var(--line)" }}>
+                  <button
+                    type="button"
                     className="small-button"
-                    href={`/w/${slug}/channels/${t.channelSlug}?msg=${encodeURIComponent(t.parentId)}`}
+                    disabled={loadingMore}
+                    onClick={() => void loadMoreThreads()}
                   >
-                    Open thread
-                  </Link>
-                </article>
-              ))}
-            </div>
+                    {loadingMore ? "Loading…" : "Load older threads"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       ) : tab === "saved" ? (

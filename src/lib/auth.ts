@@ -203,9 +203,7 @@ export async function currentSessionId(): Promise<string | null> {
   return verifySession(token)?.sid ?? null;
 }
 
-export async function currentUser() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(COOKIE_NAME)?.value;
+export async function authenticateSessionToken(token: string) {
   if (!token) return null;
   const session = verifySession(token);
   if (!session) return null;
@@ -244,6 +242,13 @@ export async function currentUser() {
     displayName: user.displayName,
     totpEnabled: Boolean(user.totpEnabled),
   };
+}
+
+export async function currentUser() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(COOKIE_NAME)?.value;
+  if (!token) return null;
+  return authenticateSessionToken(token);
 }
 
 export async function requireUser() {

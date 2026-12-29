@@ -4,12 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AnthropicProvider,
   FallbackProvider,
+  GeminiProvider,
   OllamaProvider,
   OpenAiProvider,
   PollinationsProvider,
+  checkWorkspaceAiBudget,
+  clearGeminiModelCache,
   getWorkspaceAiProvider,
 } from "@/lib/ai/provider";
 import { encryptSecret } from "@/lib/crypto";
+import { HttpError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 
 function sampleProposalJson(idempotencyKey: string, title: string): string {
@@ -25,12 +29,13 @@ function sampleProposalJson(idempotencyKey: string, title: string): string {
 
 describe("provider-agnostic AI adapters", () => {
   afterEach(() => {
+    clearGeminiModelCache();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
-  it("FallbackProvider returns deterministic proposal, summary, and ok connection", async () => {
+  it("FallbackProvider returns deterministic proposal, summary, stream, and ok connection", async () => {
     const provider = new FallbackProvider();
     const draft = await provider.generateProposal({
       workspaceId: "ws-1",
@@ -48,8 +53,29 @@ describe("provider-agnostic AI adapters", () => {
     expect(summary).toContain("Alex");
     expect(summary).toContain("2 messages");
 
+    const chunks: string[] = [];
+    for await (const part of provider.summarizeThreadStream([
+      { authorName: "Alex", body: "Streaming fallback check." },
+    ])) {
+      chunks.push(part.delta);
+    }
+    expect(chunks.join("")).toContain("Alex");
+
     const conn = await provider.testConnection();
     expect(conn.ok).toBe(true);
+  });
+
+  it("GeminiProvider requires explicit config or runtime GEMINI_MODEL without hardcoded defaults", () => {
+    vi.stubEnv("GEMINI_MODEL", "");
+    const unconfigured = new GeminiProvider({ apiKey: "AIza-test" });
+    expect(unconfigured.modelName).toBe("");
+
+    const configuredModel = process.env.TEST_GEMINI_MODEL ?? "gemini-configured-test";
+    const configured = new GeminiProvider({
+      apiKey: "AIza-test",
+      model: configuredModel,
+    });
+    expect(configured.modelName).toBe(configuredModel);
   });
 
   it("OpenAiProvider generates proposals, summarizes threads, and tests connection", async () => {
@@ -232,6 +258,18 @@ describe("provider-agnostic AI adapters", () => {
     vi.stubEnv("GEMINI_API_KEY", "");
     const encrypted = encryptSecret("sk-byok-openai-value");
 
+    const baseConfigFields = {
+      keyVersion: 1,
+      embeddingProvider: null,
+      embeddingModel: null,
+      embeddingDims: null,
+      embeddingCompatibility: "lexical_fallback",
+      embeddingWarning: null,
+      dailyTokenBudget: null,
+      monthlyTokenBudget: null,
+      enforceBudget: false,
+    };
+
     const findUniqueSpy = vi
       .spyOn(prisma.workspaceAiConfig, "findUnique")
       .mockResolvedValueOnce({
@@ -247,6 +285,7 @@ describe("provider-agnostic AI adapters", () => {
         updatedById: "user-1",
         createdAt: new Date(),
         updatedAt: new Date(),
+        ...baseConfigFields,
       })
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
@@ -262,6 +301,7 @@ describe("provider-agnostic AI adapters", () => {
         updatedById: "user-1",
         createdAt: new Date(),
         updatedAt: new Date(),
+        ...baseConfigFields,
       });
 
     const configured = await getWorkspaceAiProvider("ws-1");
@@ -274,6 +314,21 @@ describe("provider-agnostic AI adapters", () => {
     const broken = await getWorkspaceAiProvider("ws-2");
     expect(broken).toBeInstanceOf(FallbackProvider);
     expect(findUniqueSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("checkWorkspaceAiBudget enforces daily/monthly caps before calling providers", async () => {
+    vi.spyOn(prisma.workspaceAiConfig, "findUnique").mockResolvedValue({
+      dailyTokenBudget: 1000,
+      monthlyTokenBudget: 5000,
+      enforceBudget: true,
+    } as never);
+    vi.spyOn(prisma.aiUsageLog, "aggregate")
+      .mockResolvedValueOnce({ _sum: { tokensEstimate: 950 } } as never)
+      .mockResolvedValueOnce({ _sum: { tokensEstimate: 950 } } as never);
+
+    await expect(
+      checkWorkspaceAiBudget("ws-budget", 100),
+    ).rejects.toBeInstanceOf(HttpError);
   });
 
   it("PollinationsProvider works without an API key, filters unverified citations, and falls back on errors", async () => {

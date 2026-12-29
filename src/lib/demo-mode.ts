@@ -20,6 +20,8 @@ type SandboxStore = {
   taskDependencies: Row[];
   workspaceDocuments: Row[];
   documentChunks: Row[];
+  documentUpdates: Row[];
+  documentSnapshots: Row[];
   agentProposals: Row[];
   auditEvents: Row[];
   workspaceAiConfigs: Row[];
@@ -35,6 +37,7 @@ type SandboxStore = {
   customEmojis: Row[];
   authTokens: Row[];
   outgoingWebhooks: Row[];
+  webhookDeliveries: Row[];
   botTokens: Row[];
   userSessions: Row[];
 };
@@ -153,20 +156,44 @@ function createInitialStore(): SandboxStore {
       title: doc.title,
       kind: doc.kind,
       source: null,
+      channelId: null,
       fileName: doc.fileName,
       mimeType: doc.mimeType,
       fileSize: Buffer.byteLength(joined, "utf8"),
       fileData,
+      storageKey: null,
+      storageProvider: "sandbox",
+      thumbnailKey: null,
+      scanStatus: "VERIFIED",
+      scanDetail: null,
+      scannedAt: doc.createdAt,
+      collaborativeContent: joined,
+      docVersion: 1,
+      snapshotSeq: 0,
+      indexedDocVersion: 1,
+      indexedEmbeddingModel: null,
+      indexedEmbeddingDims: null,
+      indexingStatus: "INDEXED",
       contentHash,
       createdAt: doc.createdAt,
+      updatedAt: doc.createdAt,
     });
     doc.paragraphs.forEach((content, ordinal) => {
+      const headingLine = content.split("\n")[0] ?? "";
+      const sectionTitle = headingLine.length <= 64 ? headingLine : null;
       documentChunks.push({
         id: `${doc.id}-chunk-${ordinal}`,
         documentId: doc.id,
         ordinal,
         content,
         searchText: content.toLowerCase(),
+        sectionTitle,
+        headingPath: sectionTitle ? [sectionTitle] : [],
+        parentChunkId: null,
+        tokenCount: Math.max(1, Math.ceil(content.length / 4)),
+        embedding: null,
+        embeddingModel: null,
+        embeddingDims: null,
       });
     });
   }
@@ -174,12 +201,12 @@ function createInitialStore(): SandboxStore {
   return {
     workspaces: [{ id: wsId, slug: "meridian", name: "Meridian", retentionDays: null, defaultReadOnlyForViewers: false, createdAt: daysAgo(14) }],
     users: [
-      { id: alexId, email: "alex@meridian.team", displayName: "Alex Morgan", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(14) },
-      { id: samId, email: "sam@meridian.team", displayName: "Sam Rivera", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(13) },
-      { id: mayaId, email: "maya@meridian.team", displayName: "Maya Patel", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(12) },
-      { id: devonId, email: "devon@meridian.team", displayName: "Devon Brooks", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(11) },
-      { id: priyaId, email: "priya@meridian.team", displayName: "Priya Nair", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(10) },
-      { id: julesId, email: "jules@meridian.team", displayName: "Jules Chen", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, sessionVersion: 1, createdAt: daysAgo(9) },
+      { id: alexId, email: "alex@meridian.team", displayName: "Alex Morgan", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, totpKeyVersion: 1, sessionVersion: 1, createdAt: daysAgo(14) },
+      { id: samId, email: "sam@meridian.team", displayName: "Sam Rivera", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, totpKeyVersion: 1, sessionVersion: 1, createdAt: daysAgo(13) },
+      { id: mayaId, email: "maya@meridian.team", displayName: "Maya Patel", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, totpKeyVersion: 1, sessionVersion: 1, createdAt: daysAgo(12) },
+      { id: devonId, email: "devon@meridian.team", displayName: "Devon Brooks", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, totpKeyVersion: 1, sessionVersion: 1, createdAt: daysAgo(11) },
+      { id: priyaId, email: "priya@meridian.team", displayName: "Priya Nair", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, totpKeyVersion: 1, sessionVersion: 1, createdAt: daysAgo(10) },
+      { id: julesId, email: "jules@meridian.team", displayName: "Jules Chen", passwordHash, totpEnabled: false, totpSecretEnc: null, totpIv: null, totpAuthTag: null, totpKeyVersion: 1, sessionVersion: 1, createdAt: daysAgo(9) },
     ],
     memberships: [
       { id: "mem-alex", workspaceId: wsId, userId: alexId, role: "ADMIN" },
@@ -362,6 +389,8 @@ function createInitialStore(): SandboxStore {
     ],
     workspaceDocuments,
     documentChunks,
+    documentUpdates: [],
+    documentSnapshots: [],
     agentProposals: [
       {
         id: "prop-seed-1",
@@ -922,6 +951,7 @@ function createInitialStore(): SandboxStore {
     customEmojis: [],
     authTokens: [],
     outgoingWebhooks: [],
+    webhookDeliveries: [],
     botTokens: [],
     userSessions: [],
   };
@@ -1028,6 +1058,18 @@ function relationValue(table: string, row: Row, key: string, store: SandboxStore
   if (table === "userSessions" && key === "user") {
     return store.users.find((u) => u.id === row.userId) ?? null;
   }
+  if (table === "documentSnapshots" && key === "author") {
+    return store.users.find((u) => u.id === row.authorId) ?? null;
+  }
+  if (table === "documentSnapshots" && key === "document") {
+    return store.workspaceDocuments.find((d) => d.id === row.documentId) ?? null;
+  }
+  if (table === "documentUpdates" && key === "document") {
+    return store.workspaceDocuments.find((d) => d.id === row.documentId) ?? null;
+  }
+  if (table === "webhookDeliveries" && key === "webhook") {
+    return store.outgoingWebhooks.find((w) => w.id === row.webhookId) ?? null;
+  }
   if (table === "reminders" && key === "user") {
     return store.users.find((u) => u.id === row.userId) ?? null;
   }
@@ -1100,6 +1142,16 @@ function matchWhere(table: string, row: Row, where: Row | undefined, store: Sand
     if (key === "workspaceId_shortcode" && typeof cond === "object" && cond !== null) {
       const c = cond as Row;
       if (row.workspaceId !== c.workspaceId || row.shortcode !== c.shortcode) return false;
+      continue;
+    }
+    if (key === "documentId_docVersion" && typeof cond === "object" && cond !== null) {
+      const c = cond as Row;
+      if (row.documentId !== c.documentId || row.docVersion !== c.docVersion) return false;
+      continue;
+    }
+    if (key === "documentId_snapshotSeq" && typeof cond === "object" && cond !== null) {
+      const c = cond as Row;
+      if (row.documentId !== c.documentId || row.snapshotSeq !== c.snapshotSeq) return false;
       continue;
     }
     if (table === "channels" && key === "members" && typeof cond === "object" && cond !== null) {
@@ -1303,10 +1355,11 @@ function duplicateError(message = "Unique constraint violation"): Error & { code
 
 function makeDelegate(table: keyof SandboxStore) {
   return {
-    async findMany(args?: { where?: Row; orderBy?: unknown; take?: number; select?: Row; include?: Row }) {
+    async findMany(args?: { where?: Row; orderBy?: unknown; take?: number; skip?: number; select?: Row; include?: Row }) {
       const store = getStore();
       let rows = store[table].filter((r) => matchWhere(table, r, args?.where, store));
       rows = sortRows(table, rows, args?.orderBy, store);
+      if (typeof args?.skip === "number" && args.skip > 0) rows = rows.slice(args.skip);
       if (typeof args?.take === "number") rows = rows.slice(0, args.take);
       return rows.map((r) => projectRow(table, r, args, store));
     },
@@ -1388,7 +1441,6 @@ function makeDelegate(table: keyof SandboxStore) {
         retentionDays: table === "channels" || table === "workspaces" ? null : undefined,
         archivedAt: table === "channels" ? null : undefined,
         isModerator: table === "channelMembers" ? false : undefined,
-        status: table === "tasks" ? "TODO" : table === "agentProposals" ? "PENDING" : undefined,
         riskState: table === "tasks" ? "NORMAL" : undefined,
         version: table === "tasks" ? 1 : undefined,
         totpEnabled: table === "users" ? false : undefined,
@@ -1421,17 +1473,56 @@ function makeDelegate(table: keyof SandboxStore) {
         userAgent: table === "auditEvents" || table === "userSessions" ? null : undefined,
         ipHash: table === "auditEvents" || table === "userSessions" ? null : undefined,
         source: table === "workspaceDocuments" ? null : undefined,
+        channelId: table === "workspaceDocuments" ? null : undefined,
         fileName: table === "workspaceDocuments" ? null : undefined,
         mimeType: table === "workspaceDocuments" ? null : undefined,
         fileSize: table === "workspaceDocuments" ? null : undefined,
         fileData: table === "workspaceDocuments" ? null : undefined,
+        storageKey: table === "workspaceDocuments" || table === "customEmojis" ? null : undefined,
+        storageProvider: table === "workspaceDocuments" || table === "customEmojis" ? null : undefined,
+        thumbnailKey: table === "workspaceDocuments" ? null : undefined,
+        scanStatus: table === "workspaceDocuments" || table === "customEmojis" ? "VERIFIED" : undefined,
+        scanDetail: table === "workspaceDocuments" ? null : undefined,
+        scannedAt: table === "workspaceDocuments" ? null : undefined,
+        collaborativeContent: table === "workspaceDocuments" ? null : undefined,
+        docVersion: table === "workspaceDocuments" ? 1 : undefined,
+        snapshotSeq: table === "workspaceDocuments" ? 0 : undefined,
+        indexedDocVersion: table === "workspaceDocuments" ? 0 : undefined,
+        indexedEmbeddingModel: table === "workspaceDocuments" ? null : undefined,
+        indexedEmbeddingDims: table === "workspaceDocuments" ? null : undefined,
+        indexingStatus: table === "workspaceDocuments" ? "IDLE" : undefined,
+        totpKeyVersion: table === "users" ? 1 : undefined,
+        keyVersion: table === "workspaceAiConfigs" || table === "outgoingWebhooks" ? 1 : undefined,
+        embeddingProvider: table === "workspaceAiConfigs" ? null : undefined,
+        embeddingModel: table === "workspaceAiConfigs" ? null : undefined,
+        embeddingDims: table === "workspaceAiConfigs" ? null : undefined,
+        embeddingCompatibility: table === "workspaceAiConfigs" ? "lexical_fallback" : undefined,
+        embeddingWarning: table === "workspaceAiConfigs" ? null : undefined,
+        monthlyTokenBudget: table === "workspaceAiConfigs" ? null : undefined,
+        dailyTokenBudget: table === "workspaceAiConfigs" ? null : undefined,
+        enforceBudget: table === "workspaceAiConfigs" ? false : undefined,
+        previousSecretEnc: table === "outgoingWebhooks" ? null : undefined,
+        previousSecretIv: table === "outgoingWebhooks" ? null : undefined,
+        previousSecretAuthTag: table === "outgoingWebhooks" ? null : undefined,
+        previousKeyVersion: table === "outgoingWebhooks" ? null : undefined,
+        secretRotatedAt: table === "outgoingWebhooks" ? null : undefined,
+        attempt: table === "webhookDeliveries" ? 0 : undefined,
+        maxAttempts: table === "webhookDeliveries" ? 5 : undefined,
+        status: table === "tasks" ? "TODO" : table === "agentProposals" || table === "webhookDeliveries" ? "PENDING" : undefined,
         dueAt: table === "tasks" ? null : undefined,
         ownerId: table === "tasks" ? null : undefined,
         projectId: table === "tasks" ? null : undefined,
         decidedAt: table === "agentProposals" ? null : undefined,
         createdAt: now,
         lastSeenAt: table === "userSessions" ? now : undefined,
-        updatedAt: table === "tasks" || table === "messages" || table === "workspaceAiConfigs" ? now : undefined,
+        updatedAt:
+          table === "tasks" ||
+          table === "messages" ||
+          table === "workspaceAiConfigs" ||
+          table === "workspaceDocuments" ||
+          table === "webhookDeliveries"
+            ? now
+            : undefined,
         ...data,
       };
       for (const k of Object.keys(row)) {
@@ -1444,6 +1535,13 @@ function makeDelegate(table: keyof SandboxStore) {
           store.documentChunks.push({
             id: randomUUID(),
             documentId: row.id,
+            sectionTitle: null,
+            headingPath: [],
+            parentChunkId: null,
+            tokenCount: 0,
+            embedding: null,
+            embeddingModel: null,
+            embeddingDims: null,
             ...chunk,
           });
         }
@@ -1505,6 +1603,8 @@ export function createSandboxPrisma(): PrismaClient {
     taskDependency: makeDelegate("taskDependencies"),
     workspaceDocument: makeDelegate("workspaceDocuments"),
     documentChunk: makeDelegate("documentChunks"),
+    documentUpdate: makeDelegate("documentUpdates"),
+    documentSnapshot: makeDelegate("documentSnapshots"),
     agentProposal: makeDelegate("agentProposals"),
     auditEvent: makeDelegate("auditEvents"),
     workspaceAiConfig: makeDelegate("workspaceAiConfigs"),
@@ -1520,10 +1620,16 @@ export function createSandboxPrisma(): PrismaClient {
     customEmoji: makeDelegate("customEmojis"),
     authToken: makeDelegate("authTokens"),
     outgoingWebhook: makeDelegate("outgoingWebhooks"),
+    webhookDelivery: makeDelegate("webhookDeliveries"),
     botToken: makeDelegate("botTokens"),
     userSession: makeDelegate("userSessions"),
-    async $transaction<T>(fn: (tx: PrismaClient) => Promise<T>): Promise<T> {
-      return fn(client as unknown as PrismaClient);
+    async $transaction<T>(
+      fnOrOps: ((tx: PrismaClient) => Promise<T>) | Array<Promise<unknown>>,
+    ): Promise<T> {
+      if (Array.isArray(fnOrOps)) {
+        return Promise.all(fnOrOps) as unknown as Promise<T>;
+      }
+      return fnOrOps(client as unknown as PrismaClient);
     },
     async $disconnect() {
       return undefined;

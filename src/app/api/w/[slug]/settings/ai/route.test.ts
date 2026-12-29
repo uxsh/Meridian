@@ -6,12 +6,17 @@ describe("AI settings validation schemas", () => {
     vi.unstubAllEnvs();
   });
 
-  it("accepts valid BYOK config payloads and Ollama URLs", () => {
+  it("accepts valid BYOK config payloads, embedding models, token budgets, and Ollama URLs", () => {
     const gemini = aiConfigUpdateSchema.safeParse({
       provider: "GEMINI",
-      model: "gemini-2.5-flash",
+      model: process.env.TEST_GEMINI_MODEL ?? "configured-model-override",
       apiKey: "AIza-test-key",
       isActive: true,
+      embeddingProvider: "OPENAI",
+      embeddingModel: "text-embedding-3-small",
+      dailyTokenBudget: 250000,
+      monthlyTokenBudget: 5000000,
+      enforceBudget: true,
     });
     expect(gemini.success).toBe(true);
 
@@ -32,6 +37,8 @@ describe("AI settings validation schemas", () => {
     const testPayload = aiTestConnectionSchema.safeParse({
       provider: "OPENAI",
       model: "gpt-4o-mini",
+      embeddingProvider: "OPENAI",
+      embeddingModel: "text-embedding-3-small",
     });
     expect(testPayload.success).toBe(true);
   });
@@ -72,7 +79,6 @@ describe("AI settings validation schemas", () => {
       }).success,
     ).toBe(false);
 
-    // Localhost and 127.0.0.1 still work in production
     expect(
       aiConfigUpdateSchema.safeParse({
         provider: "OLLAMA",
@@ -88,7 +94,6 @@ describe("AI settings validation schemas", () => {
       }).success,
     ).toBe(true);
 
-    // Explicit opt-in allows RFC1918 private network, while still blocking metadata endpoints
     vi.stubEnv("ALLOW_PRIVATE_OLLAMA_URLS", "true");
     expect(
       aiConfigUpdateSchema.safeParse({

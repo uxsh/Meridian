@@ -1,10 +1,11 @@
 import { AiProviderType, WorkspaceRole } from "@prisma/client";
 import { apiHandler } from "@/lib/api";
+import { inspectEmbeddingCapability } from "@/lib/ai/embeddings";
 import {
   DEFAULT_OLLAMA_BASE_URL,
-  DEFAULT_PROVIDER_MODELS,
   createAiProvider,
   recordAiUsage,
+  resolveConfiguredModel,
 } from "@/lib/ai/provider";
 import { decryptSecret, hasConfiguredSecret } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
@@ -32,7 +33,7 @@ export async function POST(request: Request, context: RouteContext) {
 
     const body: unknown = await request.json();
     const input = aiTestConnectionSchema.parse(body);
-    const model = input.model?.trim() || DEFAULT_PROVIDER_MODELS[input.provider];
+    const model = resolveConfiguredModel(input.provider, input.model);
     const baseUrl =
       input.provider === AiProviderType.OLLAMA
         ? input.baseUrl?.trim() || DEFAULT_OLLAMA_BASE_URL
@@ -57,6 +58,7 @@ export async function POST(request: Request, context: RouteContext) {
             encryptedApiKey: existing.encryptedApiKey,
             iv: existing.iv,
             authTag: existing.authTag,
+            keyVersion: existing.keyVersion,
           });
         } catch {
           throw new HttpError(
@@ -80,15 +82,32 @@ export async function POST(request: Request, context: RouteContext) {
     });
     const result = await provider.testConnection();
 
+    const embeddingCapability =
+      input.embeddingProvider && input.embeddingModel
+        ? await inspectEmbeddingCapability(
+            {
+              provider: input.embeddingProvider,
+              model: input.embeddingModel,
+              apiKey:
+                input.embeddingProvider === input.provider ? apiKey : undefined,
+              baseUrl,
+            },
+            { liveProbe: true },
+          )
+        : null;
+
     await recordAiUsage({
       workspaceId: workspace.id,
       provider: input.provider,
-      model,
+      model: model || "auto-discovered",
       action: "TEST_CONNECTION",
       tokensEstimate: result.ok ? 1 : 0,
       isEstimated: true,
     });
 
-    return Response.json(result);
+    return Response.json({
+      ...result,
+      embeddingCapability,
+    });
   });
 }
