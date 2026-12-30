@@ -19,14 +19,22 @@ type Props = {
   params: Promise<{ slug: string }>;
 };
 
+export const dynamic = "force-dynamic";
+
 export default async function WorkspaceLayout({ children, params }: Props) {
   const { slug } = await params;
   let context: Awaited<ReturnType<typeof requireWorkspace>>;
   try {
     context = await requireWorkspace(slug);
   } catch (error) {
-    if (error instanceof HttpError && error.status === 401) redirect("/login");
-    if (error instanceof HttpError && error.status === 404) notFound();
+    if (error instanceof HttpError && error.status === 401) {
+      console.warn("[workspace-layout] redirecting to /login", { slug, status: 401 });
+      redirect("/login");
+    }
+    if (error instanceof HttpError && error.status === 404) {
+      console.warn("[workspace-layout] workspace not found", { slug, status: 404 });
+      notFound();
+    }
     throw error;
   }
 

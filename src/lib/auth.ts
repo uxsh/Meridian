@@ -10,6 +10,7 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 const globalForAuth = globalThis as typeof globalThis & {
   meridianDemoSessionSecret?: string;
+  meridianDemoSecretWarned?: boolean;
 };
 
 type SessionPayload = {
@@ -20,13 +21,19 @@ type SessionPayload = {
 };
 
 function secret(): string {
-  const value = process.env.SESSION_SECRET;
+  const value = process.env.SESSION_SECRET?.trim();
   if (value && value.length >= 32) {
     return value;
   }
   if (isDemoMode()) {
     if (!globalForAuth.meridianDemoSessionSecret) {
       globalForAuth.meridianDemoSessionSecret = randomBytes(32).toString("hex");
+    }
+    if (!globalForAuth.meridianDemoSecretWarned) {
+      globalForAuth.meridianDemoSecretWarned = true;
+      console.warn(
+        "[auth] SESSION_SECRET is missing or shorter than 32 chars in demo mode; using ephemeral per-instance secret",
+      );
     }
     return globalForAuth.meridianDemoSessionSecret;
   }
@@ -122,8 +129,7 @@ function sessionCookieOptions(request?: Request) {
   const secure = shouldUseSecureCookie(request);
   const useCrossSiteIframeCookie =
     secure &&
-    (isDemoMode() ||
-      request?.headers.get("sec-fetch-site") === "cross-site" ||
+    (request?.headers.get("sec-fetch-site") === "cross-site" ||
       request?.headers.get("sec-fetch-dest") === "iframe");
 
   return {
@@ -162,16 +168,17 @@ export async function setSessionCookie(
   }
 
   const cookieStore = await cookies();
+  const options = {
+    ...sessionCookieOptions(request),
+    maxAge: SESSION_TTL_SECONDS,
+  };
   cookieStore.set(
     COOKIE_NAME,
     signSession(userId, Date.now(), {
       sid: sessionId,
       ver: userRecord?.sessionVersion ?? 1,
     }),
-    {
-      ...sessionCookieOptions(request),
-      maxAge: SESSION_TTL_SECONDS,
-    },
+    options,
   );
   return sessionId;
 }
@@ -205,16 +212,39 @@ export async function currentSessionId(): Promise<string | null> {
 
 export async function authenticateSessionToken(token: string) {
   if (!token) return null;
+  const demoMode = isDemoMode();
   const session = verifySession(token);
-  if (!session) return null;
+  if (!session) {
+    console.warn("[auth] session rejected", {
+      reason: "invalid_or_expired_signature",
+      demoMode,
+    });
+    return null;
+  }
 
   if (session.sid) {
     const row = await prisma.userSession.findUnique({
       where: { id: session.sid },
       select: { revokedAt: true, expiresAt: true },
     });
-    if (!row || row.revokedAt || row.expiresAt.getTime() <= Date.now()) {
+    if (row) {
+      if (row.revokedAt || row.expiresAt.getTime() <= Date.now()) {
+        console.warn("[auth] session rejected", {
+          reason: row.revokedAt ? "session_revoked" : "session_expired",
+          demoMode,
+        });
+        return null;
+      }
+    } else if (!demoMode) {
+      console.warn("[auth] session rejected", {
+        reason: "session_row_missing",
+        demoMode,
+      });
       return null;
+    } else {
+      console.warn("[auth] demo session row missing on this instance; trusting signed cookie", {
+        demoMode,
+      });
     }
   }
 
@@ -228,12 +258,22 @@ export async function authenticateSessionToken(token: string) {
       totpEnabled: true,
     },
   });
-  if (!user) return null;
+  if (!user) {
+    console.warn("[auth] session rejected", {
+      reason: "user_not_found",
+      demoMode,
+    });
+    return null;
+  }
   if (
     session.ver !== undefined &&
     user.sessionVersion !== undefined &&
     session.ver !== user.sessionVersion
   ) {
+    console.warn("[auth] session rejected", {
+      reason: "session_version_mismatch",
+      demoMode,
+    });
     return null;
   }
   return {
@@ -247,7 +287,13 @@ export async function authenticateSessionToken(token: string) {
 export async function currentUser() {
   const cookieStore = await cookies();
   const token = cookieStore.get(COOKIE_NAME)?.value;
-  if (!token) return null;
+  if (!token) {
+    console.warn("[auth] session rejected", {
+      reason: "missing_cookie",
+      demoMode: isDemoMode(),
+    });
+    return null;
+  }
   return authenticateSessionToken(token);
 }
 

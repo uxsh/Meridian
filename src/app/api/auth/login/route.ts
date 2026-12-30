@@ -8,6 +8,9 @@ import { prisma } from "@/lib/prisma";
 import { verifyTotpCode } from "@/lib/totp";
 import { loginSchema } from "@/lib/validation";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 export async function POST(request: Request) {
   return apiHandler(request, async (requestId) => {
     const body: unknown = await request.json();

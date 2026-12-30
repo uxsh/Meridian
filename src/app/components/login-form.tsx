@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useRouter } from "next/navigation";
 
 const DEMO_ACCOUNTS = [
   { name: "Alex Morgan", email: "alex@meridian.team", role: "Admin · Product Lead" },
@@ -15,7 +14,6 @@ const DEMO_ACCOUNTS = [
 ];
 
 export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
-  const router = useRouter();
   const [email, setEmail] = useState(demoMode ? "alex@meridian.team" : "");
   const [password, setPassword] = useState(demoMode ? "meridian-demo" : "");
   const [totpCode, setTotpCode] = useState("");
@@ -27,9 +25,11 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
     event.preventDefault();
     setError("");
     setLoading(true);
+    let navigating = false;
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           email,
@@ -64,15 +64,16 @@ export function LoginForm({ demoMode = false }: { demoMode?: boolean }) {
         "workspaceSlug" in result &&
         typeof result.workspaceSlug === "string"
       ) {
-        router.push(`/w/${result.workspaceSlug}/overview`);
-        router.refresh();
+        navigating = true;
+        window.location.assign(`/w/${result.workspaceSlug}/overview`);
+        return;
       } else {
         setError("Your account is not part of a workspace.");
       }
     } catch {
       setError("The sign-in service is unavailable. Try again.");
     } finally {
-      setLoading(false);
+      if (!navigating) setLoading(false);
     }
   }
 

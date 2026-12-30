@@ -4,6 +4,8 @@ import { MeridianIcon } from "@/app/components/meridian-icon";
 import { ThemeToggle } from "@/app/components/theme-toggle";
 import { isDemoMode } from "@/lib/demo-mode";
 
+export const dynamic = "force-dynamic";
+
 export default function LoginPage() {
   const demoMode = isDemoMode();
 
