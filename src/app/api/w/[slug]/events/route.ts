@@ -11,6 +11,10 @@ import { touchPresence } from "@/lib/presence";
 import { maybeTriggerSchedulerTick } from "@/lib/scheduler";
 import { requireWorkspace } from "@/lib/tenant";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 type RouteContext = { params: Promise<{ slug: string }> };
 
 const HEARTBEAT_INTERVAL_MS = 15_000;

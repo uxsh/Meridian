@@ -1431,8 +1431,13 @@ function makeDelegate(table: keyof SandboxStore) {
         }
       }
 
+      const cleanData: Row = {};
+      for (const [k, v] of Object.entries(data)) {
+        if (v !== undefined) cleanData[k] = v;
+      }
+
       const row: Row = {
-        id: typeof data.id === "string" ? data.id : randomUUID(),
+        id: typeof cleanData.id === "string" ? cleanData.id : randomUUID(),
         description: table === "tasks" || table === "channels" ? "" : undefined,
         topic: table === "channels" ? "" : undefined,
         canvas: table === "channels" ? "" : undefined,
@@ -1523,7 +1528,7 @@ function makeDelegate(table: keyof SandboxStore) {
           table === "webhookDeliveries"
             ? now
             : undefined,
-        ...data,
+        ...cleanData,
       };
       for (const k of Object.keys(row)) {
         if (row[k] === undefined) delete row[k];

@@ -7,7 +7,7 @@ export type GraphNode = {
   id: string;
   riskState: "NORMAL" | "AT_RISK" | "BLOCKED";
   status: "TODO" | "IN_PROGRESS" | "DONE" | "BLOCKED";
-  dueAt: Date | null;
+  dueAt: Date | null | undefined;
 };
 
 export function introducesCycle(
@@ -47,7 +47,7 @@ export function propagateRisk(
   );
   const result = new Map<string, "NORMAL" | "AT_RISK" | "BLOCKED">();
   for (const node of [...nodes].sort((a, b) => a.id.localeCompare(b.id))) {
-    const overdue = node.dueAt !== null && node.dueAt.getTime() < now;
+    const overdue = node.dueAt instanceof Date && node.dueAt.getTime() < now;
     result.set(
       node.id,
       node.status === "BLOCKED"
@@ -68,7 +68,7 @@ export function propagateRisk(
           ? "BLOCKED"
           : blockerRisk === "AT_RISK" ||
               blocker.riskState === "AT_RISK" ||
-              (blocker.dueAt !== null && blocker.dueAt.getTime() < now)
+              (blocker.dueAt instanceof Date && blocker.dueAt.getTime() < now)
             ? "AT_RISK"
             : "NORMAL";
       const current = result.get(edge.blockedTaskId) ?? "NORMAL";

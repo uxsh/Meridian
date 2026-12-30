@@ -1,6 +1,7 @@
 import { AiProviderType, WorkspaceRole } from "@prisma/client";
 import { apiHandler } from "@/lib/api";
 import { inspectEmbeddingCapability } from "@/lib/ai/embeddings";
+import { isLocalOllamaDisabled } from "@/lib/ai/types";
 import { decryptSecret, encryptSecret, hasConfiguredSecret } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
 import { HttpError } from "@/lib/errors";
@@ -129,6 +130,12 @@ export async function PUT(request: Request, context: RouteContext) {
     });
 
     const isOllama = input.provider === AiProviderType.OLLAMA;
+    if (isOllama && isLocalOllamaDisabled()) {
+      throw new HttpError(
+        400,
+        "Local Ollama is disabled in hosted serverless deployments. Choose Gemini, OpenAI, Anthropic, or Pollinations instead.",
+      );
+    }
     const isKeyless = isOllama || input.provider === AiProviderType.POLLINATIONS;
     const suppliedKey = input.apiKey?.trim() || "";
     const isSameProvider = existing?.provider === input.provider;

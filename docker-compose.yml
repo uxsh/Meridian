@@ -33,6 +33,7 @@ services:
       target: builder
     environment:
       DATABASE_URL: postgresql://meridian:meridian@postgres:5432/meridian?schema=public
+      DIRECT_URL: postgresql://meridian:meridian@postgres:5432/meridian?schema=public
     depends_on:
       postgres:
         condition: service_healthy
@@ -46,6 +47,7 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://meridian:meridian@postgres:5432/meridian?schema=public
+      DIRECT_URL: postgresql://meridian:meridian@postgres:5432/meridian?schema=public
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env (at least 32 random characters)}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
@@ -70,6 +72,7 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://meridian:meridian@postgres:5432/meridian?schema=public
+      DIRECT_URL: postgresql://meridian:meridian@postgres:5432/meridian?schema=public
       REDIS_URL: redis://redis:6379
     depends_on:
       migrate:

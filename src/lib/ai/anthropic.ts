@@ -6,6 +6,7 @@ import {
   buildFallbackDraft,
   buildFallbackSummary,
   buildProposalUserPrompt,
+  formatAiErrorReason,
   formatThreadTranscript,
   isRecord,
   parseValidatedProposal,
@@ -110,7 +111,7 @@ export class AnthropicProvider implements AiProvider {
       if (!(error instanceof Error && error.name === "AbortError")) {
         console.warn("Anthropic proposal generation fell back to deterministic mode", {
           model: this.modelName,
-          reason: error instanceof Error ? error.name : "unknown error",
+          reason: formatAiErrorReason(error),
           requestId: input.requestId,
         });
       }

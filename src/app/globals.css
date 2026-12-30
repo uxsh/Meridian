@@ -4269,6 +4269,25 @@ body.is-custom-scrolling {
   .lp-nav-cta:hover { opacity: 0.86; }
 }
 .lp-nav-cta:active { transform: scale(0.97); }
+.lp-nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.lp-nav-actions .theme-toggle {
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  border-color: var(--lp-line-strong);
+  color: var(--lp-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lp-nav-actions .theme-toggle:hover {
+    border-color: var(--lp-ink);
+    color: var(--lp-ink);
+  }
+}
 
 .lp-progress-track {
   position: relative;
@@ -4699,6 +4718,9 @@ body.is-custom-scrolling {
   gap: 4px;
 }
 .lp-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 30px;
   height: 26px;
   padding: 0 7px;
@@ -4709,6 +4731,9 @@ body.is-custom-scrolling {
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color 140ms ease, color 140ms ease;
 }
 .lp-step-btn.active {
@@ -4717,25 +4742,24 @@ body.is-custom-scrolling {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
-/* Mobile-only chapter header & step navigation inside the single tour card */
+/* Mobile-only chapter header & persistent scroll hairline inside the sticky tour card */
 .lp-mobile-chapter-head,
-.lp-mobile-step-nav {
+.lp-mobile-chapter-progress {
   display: none;
 }
 .lp-mobile-chapter-progress {
   height: 2px;
   width: 100%;
   background: var(--lp-line);
-  border-radius: 9999px;
   overflow: hidden;
-  margin-bottom: 14px;
 }
 .lp-mobile-chapter-progress-fill {
   width: 100%;
   height: 100%;
   background: var(--lp-accent);
   transform-origin: left center;
-  transition: transform 320ms var(--ease-out-ui);
+  transform: scaleX(0.05);
+  will-change: transform;
 }
 .lp-canvas-body {
   min-height: 416px;
@@ -4743,6 +4767,33 @@ body.is-custom-scrolling {
   display: flex;
   flex-direction: column;
   justify-content: center;
+}
+.lp-canvas-showcase {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.lp-canvas-showcase .lp-action-btn,
+.lp-canvas-showcase .lp-btn-primary,
+.lp-canvas-showcase .lp-btn-ghost,
+.lp-canvas-showcase .lp-quick-word {
+  cursor: default;
+}
+.lp-canvas-showcase .lp-action-btn,
+.lp-canvas-showcase .lp-quick-word {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.lp-showcase-doc {
+  white-space: pre-wrap;
+  overflow: hidden;
+  word-break: break-word;
+  resize: none;
+}
+.lp-showcase-search {
+  display: flex;
+  align-items: center;
 }
 .lp-scene {
   display: grid;
@@ -5215,44 +5266,76 @@ body.is-custom-scrolling {
 
 /* Responsive */
 @media (max-width: 900px) {
-  .lp-nav-links { display: none; }
+  .lp-nav-links { gap: 18px; }
   .lp-story {
-    padding: clamp(44px, 8vw, 72px) 16px;
+    padding: clamp(28px, 6vw, 48px) 16px clamp(36px, 7vw, 60px);
+    scroll-margin-top: 64px;
   }
   .lp-story-grid {
     grid-template-columns: 1fr;
     gap: 0;
+    min-height: 270svh;
+    align-items: start;
   }
   .lp-story-chapters {
     display: none;
   }
   .lp-story-stage-col {
-    position: relative;
-    top: 0;
+    position: sticky;
+    top: calc(env(safe-area-inset-top) + 68px);
   }
   .lp-story-canvas {
-    border-radius: 20px;
+    border-radius: 22px;
     touch-action: pan-y;
   }
   .lp-canvas-top {
     padding: 12px 16px;
+    gap: 8px;
+  }
+  .lp-canvas-label {
+    font-size: 12px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lp-canvas-dots {
+    flex-shrink: 0;
+    gap: 2px;
   }
   .lp-step-btn {
-    min-width: 34px;
-    height: 30px;
+    min-width: 30px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .lp-mobile-chapter-progress {
+    display: block;
   }
   .lp-mobile-chapter-head {
     display: grid;
-    gap: 6px;
-    padding: 16px 20px 14px;
+    gap: 5px;
+    padding: 14px 18px 12px;
     border-bottom: 1px solid var(--lp-line);
     background: var(--lp-surface);
     animation: lp-scene-in 280ms var(--ease-out-ui) both;
   }
+  .lp-mobile-chapter-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .lp-mobile-step-count {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--lp-muted);
+    letter-spacing: 0.02em;
+  }
   .lp-mobile-chapter-head h2 {
     margin: 0;
     font-family: var(--font-headline);
-    font-size: clamp(1.35rem, 5.2vw, 1.7rem);
+    font-size: clamp(1.3rem, 5vw, 1.65rem);
     font-weight: 700;
     letter-spacing: -0.03em;
     line-height: 1.12;
@@ -5260,58 +5343,55 @@ body.is-custom-scrolling {
   }
   .lp-mobile-chapter-head p {
     margin: 0;
-    font-size: 14px;
-    line-height: 1.5;
+    font-size: 13.5px;
+    line-height: 1.46;
     color: var(--lp-muted);
   }
   .lp-mobile-chapter-head .lp-chapter-hint {
     margin-top: 2px;
-    font-size: 12.5px;
+    font-size: 12px;
     opacity: 0.85;
   }
   .lp-canvas-body {
-    min-height: 300px;
-    padding: 20px;
+    min-height: 276px;
+    padding: 16px 18px 18px;
     justify-content: flex-start;
   }
-  .lp-mobile-step-nav {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 16px;
-    border-top: 1px solid var(--lp-line);
-    background: var(--lp-surface-muted);
+  .lp-scene {
+    gap: 14px;
   }
-  .lp-mobile-nav-btn {
-    appearance: none;
-    min-height: 36px;
-    padding: 0 14px;
-    border-radius: 9999px;
-    border: 1px solid var(--lp-line-strong);
-    background: var(--lp-surface);
-    color: var(--lp-ink);
+  .lp-live-textarea {
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+    padding: 12px 14px;
     font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-    transition: opacity 140ms ease, transform 110ms var(--ease-out-ui);
+    line-height: 1.48;
   }
-  .lp-mobile-nav-btn.primary {
-    background: var(--lp-ink);
-    color: var(--lp-bg);
-    border-color: transparent;
-  }
-  .lp-mobile-nav-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-  .lp-mobile-nav-btn:not(:disabled):active {
-    transform: scale(0.96);
-  }
-  .lp-mobile-step-count {
+  .lp-editor-toolbar {
     font-size: 12px;
-    font-weight: 500;
-    color: var(--lp-muted);
+  }
+  .lp-version-list {
+    gap: 4px;
+  }
+  .lp-version-notice {
+    font-size: 11.5px;
+  }
+  .lp-version-row {
+    padding: 6px 0;
+    font-size: 12px;
+  }
+  .lp-search-row {
+    padding: 9px 0;
+    gap: 2px;
+  }
+  .lp-search-row p {
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+  .lp-diff-card {
+    padding: 14px;
+    gap: 10px;
   }
   .lp-principle-row {
     grid-template-columns: 1fr;
@@ -5328,14 +5408,19 @@ body.is-custom-scrolling {
 
 @media (max-width: 520px) {
   .lp-nav-inner { padding: env(safe-area-inset-top) 16px 0; gap: 12px; }
+  .lp-nav-links { gap: 14px; }
   .lp-nav-actions { gap: 8px; }
-  .lp-nav-actions .lp-btn { padding: 0 12px; font-size: 13px; }
+  .lp-nav-cta { padding: 0 13px; font-size: 12px; }
   .lp-window-bar { flex-direction: column; align-items: flex-start; }
   .lp-hero-stage-body { padding: 18px; }
-  .lp-canvas-top { flex-wrap: wrap; gap: 8px; }
-  .lp-mobile-chapter-head { padding: 14px 16px 12px; }
-  .lp-canvas-body { padding: 16px; min-height: 280px; }
+  .lp-canvas-top { padding: 10px 14px; }
+  .lp-mobile-chapter-head { padding: 12px 16px 10px; }
+  .lp-canvas-body { padding: 14px 16px 16px; min-height: 256px; }
   .lp-studio-frame { min-height: 260px; }
+}
+
+@media (max-width: 440px) {
+  .lp-nav-link-secondary { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6004,4 +6089,294 @@ body.is-custom-scrolling {
     animation: none !important;
   }
 }
+
+/* =========================================================================
+   Showcase-Aligned Workspace Aesthetic — matches the landing Try section
+   Clean hairline borders, flat calm surfaces, muted rail headers,
+   solid accent primary pills, and recessed paper editors/diff cards.
+   ========================================================================= */
+
+/* Panels & Glass Card flattening — calm border + muted header strip */
+.panel,
+.glass-card,
+.glass-card-strong {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: none;
+}
+.panel-head {
+  background: var(--glass-rail);
+  border-bottom: 1px solid var(--line);
+  padding: 13px 20px;
+}
+.panel-head h2,
+.section-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.panel-head span {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Buttons & Pills — exact match to .lp-action-btn / .lp-btn-primary / .lp-btn-ghost */
+.small-button {
+  background: var(--surface);
+  border: 1px solid var(--glass-border-hover);
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 6px 14px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .small-button:hover {
+    background: var(--glass-rail);
+    border-color: var(--glass-border-hover);
+  }
+}
+.small-button.approve {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .small-button.approve:hover {
+    background: var(--accent);
+    opacity: 0.9;
+    filter: none;
+  }
+}
+.small-button.reject {
+  background: transparent;
+  border-color: var(--glass-border-hover);
+  color: var(--muted);
+  box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .small-button.reject:hover {
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+    color: var(--danger);
+  }
+}
+.pill {
+  background: var(--glass-rail);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.date-divider span {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.activity-dot {
+  box-shadow: none;
+}
+
+/* Channels (matches Chapter 01 — #launch · Conversation) */
+.channel-header {
+  background: var(--glass-rail);
+  border-bottom: 1px solid var(--line);
+  padding: 12px 22px;
+}
+.channel-header h1 {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.message-row {
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 14px;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.message-row:hover,
+.message-row:focus-within {
+  background: var(--glass-rail);
+}
+.message-row.thread-active {
+  background: var(--glass-rail);
+  border: 1px solid var(--line);
+}
+.avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  font-size: 11.5px;
+}
+.message-meta strong {
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+}
+.message-meta time {
+  font-size: 12px;
+}
+.message-body {
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.thread-trigger {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (hover: hover) and (pointer: fine) {
+  .thread-trigger:hover {
+    background: var(--glass-rail);
+    border-color: var(--glass-border-hover);
+  }
+}
+.message-hover-bar {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-shadow-sm);
+}
+.composer {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: none;
+  padding: 9px 12px 9px 16px;
+}
+.composer:focus-within {
+  border-color: var(--accent);
+}
+.thread-drawer-head {
+  background: var(--glass-rail);
+  border-bottom: 1px solid var(--line);
+}
+.thread-ai-bar {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+/* Shared Docs & Editor (matches Chapter 02 — Shared note · Live) */
+.doc-crdt-editor {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.6;
+  outline: none;
+  transition: border-color 150ms ease;
+}
+.doc-crdt-editor:focus-visible {
+  border-color: var(--accent);
+}
+.doc-item,
+.inbox-item {
+  border-bottom: 1px solid var(--line);
+  padding: 16px 20px;
+}
+.doc-item h3,
+.inbox-item h3 {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.doc-chunk-jump {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: none;
+}
+
+/* Search inputs (matches Chapter 03 — Workspace search) */
+.search-input,
+.field input,
+.field textarea,
+.field select {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: none;
+}
+.search-input:focus-visible,
+.field input:focus-visible,
+.field textarea:focus-visible,
+.field select:focus-visible {
+  border-color: var(--accent);
+}
+
+/* Inbox Plan Review & Diff Cards (matches Chapter 04 — Inbox · Plan review) */
+.diff-step-card {
+  background: var(--glass-rail);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: none;
+}
+.diff-step-card.approved {
+  background: var(--status-approved-soft);
+  border-color: color-mix(in srgb, var(--status-approved) 35%, transparent);
+}
+.diff-citation-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: none;
+}
+.refusal-callout {
+  background: var(--status-pending-soft);
+  border: 1px solid color-mix(in srgb, var(--status-pending) 32%, transparent);
+  border-radius: 14px;
+}
+
+/* Board Columns & Task Cards — clean calm nested surfaces */
+.board-column {
+  background: var(--glass-rail);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: none;
+}
+.board-column-head {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.board-task {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .board-task:hover {
+    transform: none;
+    border-color: var(--glass-border-hover);
+  }
+}
+.brief-card blockquote {
+  background: var(--glass-rail);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.task-row {
+  border-bottom: 1px solid var(--line);
+}
+.palette-trigger {
+  border-radius: 10px;
+  background: var(--paper);
+  border-color: var(--line);
+}
+.topbar-members {
+  border-radius: 9999px;
+  padding: 0 11px;
+}
+
 

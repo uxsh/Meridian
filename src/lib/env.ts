@@ -86,6 +86,7 @@ export function parsePreviousEncryptionKeys(raw: string | undefined): KeyringEnt
 
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
+  DIRECT_URL: z.string().min(1).optional(),
   REDIS_URL: z.string().min(1).optional(),
   SESSION_SECRET: z
     .string()

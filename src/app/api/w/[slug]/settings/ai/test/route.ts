@@ -1,6 +1,7 @@
 import { AiProviderType, WorkspaceRole } from "@prisma/client";
 import { apiHandler } from "@/lib/api";
 import { inspectEmbeddingCapability } from "@/lib/ai/embeddings";
+import { isLocalOllamaDisabled } from "@/lib/ai/types";
 import {
   DEFAULT_OLLAMA_BASE_URL,
   createAiProvider,
@@ -33,6 +34,12 @@ export async function POST(request: Request, context: RouteContext) {
 
     const body: unknown = await request.json();
     const input = aiTestConnectionSchema.parse(body);
+    if (input.provider === AiProviderType.OLLAMA && isLocalOllamaDisabled()) {
+      throw new HttpError(
+        400,
+        "Local Ollama is disabled in hosted serverless deployments. Choose Gemini, OpenAI, Anthropic, or Pollinations instead.",
+      );
+    }
     const model = resolveConfiguredModel(input.provider, input.model);
     const baseUrl =
       input.provider === AiProviderType.OLLAMA

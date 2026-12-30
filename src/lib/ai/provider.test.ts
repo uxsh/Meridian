@@ -201,6 +201,15 @@ describe("provider-agnostic AI adapters", () => {
     expect(() => new OllamaProvider({ baseUrl: "http://127.0.0.1:11434" })).not.toThrow();
   });
 
+  it("blocks local Ollama on hosted Vercel serverless unless explicitly overridden", () => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("ALLOW_PRIVATE_OLLAMA_URLS", "false");
+
+    expect(() => new OllamaProvider({ baseUrl: "http://localhost:11434" })).toThrow(
+      /hosted serverless/i,
+    );
+  });
+
   it("extracts real token usage from OpenAI, Anthropic, and Ollama responses", async () => {
     const fetchMock = vi
       .fn()

@@ -18,6 +18,7 @@ import {
   DEFAULT_OLLAMA_BASE_URL,
   DEFAULT_PROVIDER_MODELS,
   estimateTokens,
+  isLocalOllamaDisabled,
   proposalSchema,
   resolveConfiguredModel,
   type AiProvider,
@@ -290,6 +291,12 @@ export async function getWorkspaceAiProvider(
   });
 
   if (config?.isActive) {
+    if (config.provider === AiProviderType.OLLAMA && isLocalOllamaDisabled()) {
+      console.warn("Local Ollama provider is disabled in hosted serverless; using fallback", {
+        workspaceId,
+      });
+      return new FallbackProvider();
+    }
     if (
       config.provider === AiProviderType.OLLAMA ||
       config.provider === AiProviderType.POLLINATIONS
@@ -326,7 +333,9 @@ export async function getWorkspaceAiProvider(
     }
   }
 
-  if (isPollinationsEnabledByDefault()) {
+  const explicitPollinations =
+    process.env.POLLINATIONS_ENABLED?.trim().toLowerCase() === "true";
+  if (explicitPollinations) {
     return new PollinationsProvider({
       model: process.env.POLLINATIONS_MODEL,
     });
@@ -337,6 +346,12 @@ export async function getWorkspaceAiProvider(
     return new GeminiProvider({
       apiKey: legacyGeminiKey,
       model: process.env.GEMINI_MODEL,
+    });
+  }
+
+  if (isPollinationsEnabledByDefault()) {
+    return new PollinationsProvider({
+      model: process.env.POLLINATIONS_MODEL,
     });
   }
 

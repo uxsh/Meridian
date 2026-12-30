@@ -49,7 +49,7 @@ function shouldUseSecureCookie(request?: Request): boolean {
     const referer = request.headers.get("referer");
     if (referer?.toLowerCase().startsWith("https://")) return true;
     const host = request.headers.get("host")?.toLowerCase();
-    if (host?.endsWith(".run.app")) return true;
+    if (host?.endsWith(".run.app") || host?.endsWith(".vercel.app")) return true;
     if (forwardedProto) return false;
     try {
       return new URL(request.url).protocol === "https:";

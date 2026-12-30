@@ -4,6 +4,9 @@ import { getActiveKeyVersion, getPreviousKeyCount } from "@/lib/crypto";
 import { isDemoMode } from "@/lib/demo-mode";
 import { prisma } from "@/lib/prisma";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 const WORKER_HEARTBEAT_KEY = "meridian:worker:heartbeat";
 const WORKER_STALE_AFTER_MS = 60_000;
 

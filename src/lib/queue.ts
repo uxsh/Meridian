@@ -63,6 +63,19 @@ export async function enqueue(job: MeridianJob): Promise<void> {
       queueRetryAfter = Date.now() + QUEUE_RETRY_COOLDOWN_MS;
     }
   }
+  if (process.env.VERCEL) {
+    try {
+      await processJob(job);
+    } catch (error) {
+      console.error("Serverless inline job failed", {
+        requestId: job.requestId,
+        workspaceId: job.workspaceId,
+        jobType: job.jobType,
+        error,
+      });
+    }
+    return;
+  }
   localJobs.push(job);
   if (!localWorkerRunning) {
     localWorkerRunning = true;

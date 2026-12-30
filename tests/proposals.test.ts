@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearGeminiModelCache } from "@/lib/ai/provider";
+import { buildProposalUserPrompt, parseValidatedProposal } from "@/lib/ai/types";
 import { generateProposal } from "@/lib/proposals";
 
 const createInteractionMock = vi.fn();
@@ -119,5 +120,93 @@ describe("Gemini Interactions API fallback contract", () => {
         store: false,
       }),
     );
+  });
+
+  it("normalizes extra LLM keys, citation sectionTitle, null optionals, and date-only dueAt", () => {
+    const raw = JSON.stringify({
+      type: "CREATE_TASK",
+      title: "Finalize cutover runbook",
+      description: null,
+      summary: "",
+      taskId: "",
+      projectId: null,
+      ownerId: "",
+      dueAt: "2026-12-31",
+      citations: [
+        {
+          documentId: "doc-1",
+          chunkId: "chunk-1",
+          quote: "x".repeat(620),
+          sectionTitle: "Launch Timing",
+        },
+      ],
+      rationale: "Grounded in the launch brief.",
+      idempotencyKey: "norm-test-001",
+    });
+
+    const parsed = parseValidatedProposal(raw, "norm-test-001");
+    expect(parsed.type).toBe("CREATE_TASK");
+    if (parsed.type === "CREATE_TASK") {
+      expect(parsed.description).toBe("");
+      expect(parsed.projectId).toBeUndefined();
+      expect(parsed.ownerId).toBeUndefined();
+      expect(parsed.dueAt).toBe("2026-12-31T00:00:00.000Z");
+      expect(parsed.citations).toEqual([
+        {
+          documentId: "doc-1",
+          chunkId: "chunk-1",
+          quote: "x".repeat(500),
+        },
+      ]);
+    }
+  });
+
+  it("normalizes MULTI_STEP_PLAN step statusValue and strips sectionTitle from prompt JSON", () => {
+    const prompt = buildProposalUserPrompt({
+      workspaceId: "ws-1",
+      prompt: "Plan launch",
+      idempotencyKey: "prompt-test-001",
+      context: [
+        {
+          documentId: "doc-1",
+          chunkId: "chunk-1",
+          quote: "Thursday buffer added.",
+          sectionTitle: "Timeline",
+        },
+      ],
+    });
+    expect(prompt).not.toContain('"sectionTitle"');
+
+    const raw = JSON.stringify({
+      type: "MULTI_STEP_PLAN",
+      title: "Launch plan",
+      summary: "Two-step follow-up.",
+      steps: [
+        {
+          id: "step-1",
+          type: "UPDATE_TASK_STATUS",
+          taskId: "task-1",
+          status: "DONE",
+          expectedVersion: 2,
+          title: "unused extra",
+        },
+      ],
+      citations: [],
+      rationale: "Based on launch update.",
+      idempotencyKey: "prompt-test-001",
+    });
+
+    const parsed = parseValidatedProposal(raw, "prompt-test-001");
+    expect(parsed.type).toBe("MULTI_STEP_PLAN");
+    if (parsed.type === "MULTI_STEP_PLAN") {
+      expect(parsed.steps[0]).toEqual({
+        id: "step-1",
+        status: "PENDING",
+        type: "UPDATE_TASK_STATUS",
+        taskId: "task-1",
+        statusValue: "DONE",
+        expectedVersion: 2,
+      });
+    }
   });
 });

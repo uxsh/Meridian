@@ -22,28 +22,28 @@ const CHAPTERS: ChapterMeta[] = [
     num: "01",
     title: "Talk it through.",
     copy: "Keep team conversations, quiet side notes, and quick replies together in rooms built for reading.",
-    hint: "Try clicking Draft a plan on Maya’s note.",
+    hint: "Turn a conversation into a clear draft plan.",
   },
   {
     id: "write",
     num: "02",
     title: "Write together.",
     copy: "Draft shared notes side by side. Save a named version anytime you want a calm place to return to.",
-    hint: "Edit the note directly, then save a version.",
+    hint: "Keep shared drafts and named versions side by side.",
   },
   {
     id: "find",
     num: "03",
     title: "Find what matters.",
     copy: "Search across messages and notes in one line. Private rooms stay visible only to the people inside them.",
-    hint: "Try searching “launch”, “pricing”, or “friday”.",
+    hint: "Private rooms stay hidden from workspace search.",
   },
   {
     id: "decide",
     num: "04",
     title: "You decide.",
     copy: "Every suggested change arrives in your Inbox as a clear before and after. Nothing updates until you approve.",
-    hint: "Approve or skip the draft below.",
+    hint: "Review the before and after before anything changes.",
   },
 ];
 
@@ -110,6 +110,12 @@ Open items
 - Share the final checklist with support`;
 
 const QUICK_PROMPTS = ["launch", "pricing", "design", "friday"];
+const SHOWCASE_SEARCH_QUERY = "launch";
+const SHOWCASE_VERSIONS = [
+  { id: "v1", label: "First outline", time: "9:15 AM" },
+  { id: "v2", label: "Added Thursday buffer", time: "9:38 AM" },
+];
+const SHOWCASE_WORD_COUNT = INITIAL_DOC.trim().split(/\s+/).length;
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
@@ -121,25 +127,9 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 export function LandingExperience({ demoMode }: { demoMode: boolean }) {
-  // Interactive living-workspace state
+  // Interactive hero tab state
   const [heroTab, setHeroTab] = useState<"chat" | "doc" | "inbox">("chat");
   const [activeChapter, setActiveChapter] = useState<ChapterId>("talk");
-  const [draftedFromChat, setDraftedFromChat] = useState(false);
-
-  // Live editable doc in Chapter 02
-  const [docText, setDocText] = useState(INITIAL_DOC);
-  const [versions, setVersions] = useState<Array<{ id: string; label: string; time: string }>>([
-    { id: "v1", label: "First outline", time: "9:15 AM" },
-    { id: "v2", label: "Added Thursday buffer", time: "9:38 AM" },
-  ]);
-  const [versionNotice, setVersionNotice] = useState<string | null>(null);
-
-  // Live search in Chapter 03
-  const [searchQuery, setSearchQuery] = useState("launch");
-
-  // Live approval decision in Chapter 04
-  const [planState, setPlanState] = useState<"pending" | "approved" | "skipped">("pending");
-  const [taskCount, setTaskCount] = useState(6);
 
   // Self-host drawer & copy feedback
   const [selfHostOpen, setSelfHostOpen] = useState(false);
@@ -152,7 +142,10 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const heroStageRef = useRef<HTMLDivElement | null>(null);
   const storyRailRef = useRef<HTMLDivElement | null>(null);
+  const storyGridRef = useRef<HTMLDivElement | null>(null);
+  const storyStageRef = useRef<HTMLDivElement | null>(null);
   const chapterProgressRef = useRef<HTMLDivElement | null>(null);
+  const mobileProgressRef = useRef<HTMLDivElement | null>(null);
   const studioFrameRef = useRef<HTMLDivElement | null>(null);
   const studioImgRef = useRef<HTMLDivElement | null>(null);
   const chapterRefs = useRef<Record<ChapterId, HTMLDivElement | null>>({
@@ -163,7 +156,6 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
   });
   const activeChapterRef = useRef<ChapterId>("talk");
   const manualLockUntilRef = useRef<number>(0);
-  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const revealRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -214,12 +206,26 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
     };
   }, []);
 
-  // Scroll-linked compositor transforms (progress bar, hero stage lift, story rail, studio aperture)
+  // Scroll-linked compositor transforms (progress bar, hero stage lift, story rail, mobile sticky scrub, studio aperture)
   useEffect(() => {
     let rafId = 0;
+    let pendingAllowSync = true;
     const reduce = prefersReducedMotion();
+    let lastWidth = window.innerWidth;
 
-    const update = () => {
+    const getMobileMetrics = () => {
+      const grid = storyGridRef.current;
+      const stage = storyStageRef.current;
+      if (!grid || !stage) return null;
+      const gridRect = grid.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
+      const stickyTop = Number.parseFloat(window.getComputedStyle(stage).top) || 68;
+      const travel = Math.max(1, gridRect.height - stageRect.height);
+      const progress = clamp((stickyTop - gridRect.top) / travel, 0, 1);
+      return { progress };
+    };
+
+    const update = (allowChapterSync = true) => {
       rafId = 0;
       const scrollY = window.scrollY;
       const docHeight = Math.max(
@@ -235,19 +241,58 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
       if (reduce) {
         if (heroStageRef.current) heroStageRef.current.style.transform = "none";
         if (studioImgRef.current) studioImgRef.current.style.transform = "none";
-        if (chapterProgressRef.current) chapterProgressRef.current.style.transform = "scaleY(1)";
+      } else {
+        // 1. Hero workspace settles from gentle perspective tilt into crisp plane as you scroll in
+        if (heroStageRef.current) {
+          const t = clamp(scrollY / 420, 0, 1);
+          const scale = 0.96 + 0.04 * t;
+          const y = 18 * (1 - t);
+          heroStageRef.current.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+        }
+
+        // 3. Morning Studio editorial frame breathes slightly with scroll depth
+        if (studioFrameRef.current && studioImgRef.current) {
+          const rect = studioFrameRef.current.getBoundingClientRect();
+          const vh = window.innerHeight || 800;
+          const ratio = clamp((vh - rect.top) / (vh + rect.height), 0, 1);
+          const scale = 1.07 - 0.07 * ratio;
+          const y = (ratio - 0.5) * -28;
+          studioImgRef.current.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+        }
+      }
+
+      // 2. Story progress hairline + active chapter sync (desktop rail & mobile sticky runway)
+      if (window.innerWidth <= 900) {
+        const metrics = getMobileMetrics();
+        if (metrics) {
+          if (mobileProgressRef.current) {
+            const barScale = Math.max(0.05, metrics.progress);
+            mobileProgressRef.current.style.transform = `scaleX(${barScale.toFixed(4)})`;
+          }
+          if (allowChapterSync && Date.now() >= manualLockUntilRef.current) {
+            const count = CHAPTERS.length;
+            const currentIdx = Math.max(
+              0,
+              CHAPTERS.findIndex((c) => c.id === activeChapterRef.current),
+            );
+            const rawPos = metrics.progress * count;
+            let nextIdx = clamp(Math.floor(rawPos), 0, count - 1);
+            const hysteresis = 0.08;
+            if (nextIdx > currentIdx && rawPos < nextIdx + hysteresis) {
+              nextIdx = currentIdx;
+            } else if (nextIdx < currentIdx && rawPos > nextIdx + 1 - hysteresis) {
+              nextIdx = currentIdx;
+            }
+            const nextId = CHAPTERS[nextIdx]?.id;
+            if (nextId && nextId !== activeChapterRef.current) {
+              activeChapterRef.current = nextId;
+              setActiveChapter(nextId);
+            }
+          }
+        }
         return;
       }
 
-      // 1. Hero workspace settles from gentle perspective tilt into crisp plane as you scroll in
-      if (heroStageRef.current) {
-        const t = clamp(scrollY / 420, 0, 1);
-        const scale = 0.96 + 0.04 * t;
-        const y = 18 * (1 - t);
-        heroStageRef.current.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
-      }
-
-      // 2. Story rail progress hairline + deterministic active chapter sync on desktop
       if (storyRailRef.current && chapterProgressRef.current) {
         const firstNode = chapterRefs.current[CHAPTERS[0].id];
         const lastNode = chapterRefs.current[CHAPTERS[CHAPTERS.length - 1].id];
@@ -263,7 +308,7 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
           const progress = clamp((readingLine - firstCenter) / span, 0, 1);
           chapterProgressRef.current.style.transform = `scaleY(${progress.toFixed(4)})`;
 
-          if (window.innerWidth > 900 && Date.now() >= manualLockUntilRef.current) {
+          if (allowChapterSync && Date.now() >= manualLockUntilRef.current) {
             let bestId: ChapterId = activeChapterRef.current;
             let bestDist = Number.POSITIVE_INFINITY;
             for (const ch of CHAPTERS) {
@@ -289,34 +334,48 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
           chapterProgressRef.current.style.transform = `scaleY(${entered.toFixed(4)})`;
         }
       }
+    };
 
-      // 3. Morning Studio editorial frame breathes slightly with scroll depth
-      if (studioFrameRef.current && studioImgRef.current) {
-        const rect = studioFrameRef.current.getBoundingClientRect();
-        const vh = window.innerHeight || 800;
-        const ratio = clamp((vh - rect.top) / (vh + rect.height), 0, 1);
-        const scale = 1.07 - 0.07 * ratio;
-        const y = (ratio - 0.5) * -28;
-        studioImgRef.current.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+    const schedule = (allowSync: boolean) => {
+      pendingAllowSync = pendingAllowSync || allowSync;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(() => {
+          const sync = pendingAllowSync;
+          pendingAllowSync = false;
+          update(sync);
+        });
       }
     };
 
-    const onScroll = () => {
-      if (!rafId) rafId = window.requestAnimationFrame(update);
+    const onScroll = () => schedule(true);
+    const onResize = () => {
+      const nextWidth = window.innerWidth;
+      const widthChanged = nextWidth !== lastWidth;
+      lastWidth = nextWidth;
+      const active = document.activeElement;
+      const editingInsideStory =
+        Boolean(active) &&
+        (active?.tagName === "INPUT" || active?.tagName === "TEXTAREA") &&
+        Boolean(storyStageRef.current?.contains(active));
+      schedule(widthChanged || !editingInsideStory);
     };
-    const onScrollEnd = () => {
+    const onUserScrollIntent = () => {
       manualLockUntilRef.current = 0;
     };
 
-    update();
+    update(true);
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll, { passive: true });
-    window.addEventListener("scrollend", onScrollEnd, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("scrollend", onUserScrollIntent, { passive: true });
+    window.addEventListener("touchstart", onUserScrollIntent, { passive: true });
+    window.addEventListener("wheel", onUserScrollIntent, { passive: true });
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-      window.removeEventListener("scrollend", onScrollEnd);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scrollend", onUserScrollIntent);
+      window.removeEventListener("touchstart", onUserScrollIntent);
+      window.removeEventListener("wheel", onUserScrollIntent);
     };
   }, []);
 
@@ -353,7 +412,28 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
     activeChapterRef.current = id;
     setActiveChapter(id);
     if (typeof window === "undefined") return;
-    if (window.innerWidth <= 900) return;
+
+    if (window.innerWidth <= 900) {
+      const grid = storyGridRef.current;
+      const stage = storyStageRef.current;
+      const index = CHAPTERS.findIndex((c) => c.id === id);
+      if (grid && stage && index >= 0) {
+        manualLockUntilRef.current = Date.now() + 850;
+        const gridRect = grid.getBoundingClientRect();
+        const stageRect = stage.getBoundingClientRect();
+        const stickyTop = Number.parseFloat(window.getComputedStyle(stage).top) || 68;
+        const travel = Math.max(1, gridRect.height - stageRect.height);
+        const count = CHAPTERS.length;
+        const targetProgress =
+          index === 0 ? 0.02 : index === count - 1 ? 0.96 : (index + 0.5) / count;
+        const targetTop = window.scrollY + gridRect.top - stickyTop + travel * targetProgress;
+        window.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+        });
+      }
+      return;
+    }
 
     const node = chapterRefs.current[id];
     if (node) {
@@ -374,49 +454,17 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
   );
   const currentChapter = CHAPTERS[activeChapterIndex] ?? CHAPTERS[0];
 
-  const handleCanvasPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (typeof window === "undefined" || window.innerWidth > 900) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === "TEXTAREA" || tag === "INPUT" || tag === "BUTTON") return;
-    swipeStartRef.current = { x: e.clientX, y: e.clientY };
+  const scrollToWalkthrough = useCallback(() => {
+    const node = storyRailRef.current;
+    if (!node) return;
+    node.scrollIntoView({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      block: "start",
+    });
   }, []);
 
-  const handleCanvasPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const start = swipeStartRef.current;
-      swipeStartRef.current = null;
-      if (!start || typeof window === "undefined" || window.innerWidth > 900) return;
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-      const nextIndex = dx < 0 ? activeChapterIndex + 1 : activeChapterIndex - 1;
-      if (nextIndex >= 0 && nextIndex < CHAPTERS.length) {
-        jumpToChapter(CHAPTERS[nextIndex].id);
-      }
-    },
-    [activeChapterIndex, jumpToChapter],
-  );
-
-  const handleSaveVersion = useCallback(() => {
-    const now = new Date();
-    const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    const nextNum = versions.length + 1;
-    setVersions((prev) => [
-      ...prev,
-      { id: `v${nextNum}`, label: `Saved draft ${nextNum}`, time },
-    ]);
-    setVersionNotice(`Version ${nextNum} saved at ${time}.`);
-    window.setTimeout(() => setVersionNotice(null), 2800);
-  }, [versions.length]);
-
-  const wordCount = useMemo(() => {
-    const trimmed = docText.trim();
-    return trimmed ? trimmed.split(/\s+/).length : 0;
-  }, [docText]);
-
   const filteredEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return SAMPLE_ENTRIES.slice(0, 4);
+    const q = SHOWCASE_SEARCH_QUERY.toLowerCase();
     return SAMPLE_ENTRIES.filter((entry) => {
       if (entry.privateOnly) return false;
       return (
@@ -426,13 +474,12 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
         entry.place.toLowerCase().includes(q)
       );
     });
-  }, [searchQuery]);
+  }, []);
 
   const hiddenPrivateCount = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return 0;
+    const q = SHOWCASE_SEARCH_QUERY.toLowerCase();
     return SAMPLE_ENTRIES.filter((e) => e.privateOnly && e.keywords.includes(q)).length;
-  }, [searchQuery]);
+  }, []);
 
   const handleToggleTheme = useCallback(() => {
     const next = !document.documentElement.classList.contains("dark");
@@ -470,16 +517,30 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
             <span>Meridian</span>
           </Link>
 
-          <nav className="lp-nav-links" aria-label="Page sections">
-            <a href="#flow">Flow</a>
-            <a href="#try">Try it</a>
-            <a href="#principles">Principles</a>
-            <a href="#self-host">Self-host</a>
+          <nav className="lp-nav-links" aria-label="External links">
+            <a
+              href="https://github.com/uxsh/meridian"
+              target="_blank"
+              rel="noreferrer"
+            >
+              GitHub
+            </a>
+            <a
+              href="https://github.com/uxsh/meridian#readme"
+              target="_blank"
+              rel="noreferrer"
+              className="lp-nav-link-secondary"
+            >
+              Docs
+            </a>
           </nav>
 
-          <Link href="/login" className="lp-nav-cta">
-            {demoMode ? "Open demo" : "Sign in"}
-          </Link>
+          <div className="lp-nav-actions">
+            <ThemeToggle />
+            <Link href="/login" className="lp-nav-cta">
+              {demoMode ? "Open demo" : "Sign in"}
+            </Link>
+          </div>
         </div>
         <div className="lp-progress-track" aria-hidden="true">
           <div ref={progressBarRef} className="lp-progress-fill" />
@@ -500,9 +561,13 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
             <Link href="/login" className="lp-btn-primary">
               {demoMode ? "Open live demo" : "Sign in"}
             </Link>
-            <a href="#try" className="lp-link-quiet">
+            <button
+              type="button"
+              className="lp-link-quiet"
+              onClick={scrollToWalkthrough}
+            >
               Walk through how it feels ↓
-            </a>
+            </button>
           </div>
 
           {/* Interactive Live Hero Stage */}
@@ -608,7 +673,7 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
 
         {/* 2. Scroll-Driven 4-Chapter Interactive Walkthrough */}
         <section className="lp-story" id="try" ref={storyRailRef} aria-label="Interactive walkthrough">
-          <div className="lp-story-grid">
+          <div className="lp-story-grid" ref={storyGridRef}>
             <div className="lp-story-chapters">
               <div className="lp-story-rail-track" aria-hidden="true">
                 <div ref={chapterProgressRef} className="lp-story-rail-fill" />
@@ -640,13 +705,9 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
               })}
             </div>
 
-            {/* Sticky Interactive Live Canvas */}
-            <div className="lp-story-stage-col">
-              <div
-                className="lp-story-canvas"
-                onPointerDown={handleCanvasPointerDown}
-                onPointerUp={handleCanvasPointerUp}
-              >
+            {/* Sticky Display-Only Showcase Canvas */}
+            <div className="lp-story-stage-col" ref={storyStageRef}>
+              <div className="lp-story-canvas">
                 <div className="lp-canvas-top">
                   <span className="lp-canvas-label">
                     {activeChapter === "talk" && "#launch · Conversation"}
@@ -654,38 +715,42 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                     {activeChapter === "find" && "Workspace search"}
                     {activeChapter === "decide" && "Inbox · Plan review"}
                   </span>
-                  <div className="lp-canvas-dots" aria-label="Jump between steps">
+                  <div className="lp-canvas-dots" aria-label="Walkthrough step">
                     {CHAPTERS.map((ch) => (
-                      <button
+                      <span
                         key={ch.id}
-                        type="button"
                         className={`lp-step-btn${activeChapter === ch.id ? " active" : ""}`}
-                        onClick={() => jumpToChapter(ch.id)}
                         aria-current={activeChapter === ch.id ? "step" : undefined}
-                        aria-label={`Step ${ch.num}: ${ch.title}`}
                       >
                         {ch.num}
-                      </button>
+                      </span>
                     ))}
                   </div>
                 </div>
 
-                {/* Mobile active chapter header — keeps title, copy, and live demo together on one screen */}
+                {/* Persistent scroll-linked progress hairline on mobile (never unmounts on chapter switch) */}
+                <div className="lp-mobile-chapter-progress" aria-hidden="true">
+                  <div
+                    ref={mobileProgressRef}
+                    className="lp-mobile-chapter-progress-fill"
+                  />
+                </div>
+
+                {/* Mobile active chapter header — keeps title, copy, and preview together while scrolling */}
                 <div className="lp-mobile-chapter-head" key={`mhead-${currentChapter.id}`}>
-                  <div className="lp-mobile-chapter-progress" aria-hidden="true">
-                    <div
-                      className="lp-mobile-chapter-progress-fill"
-                      style={{ transform: `scaleX(${(activeChapterIndex + 1) / CHAPTERS.length})` }}
-                    />
+                  <div className="lp-mobile-chapter-meta">
+                    <span className="lp-chapter-num tabular">{currentChapter.num}</span>
+                    <span className="lp-mobile-step-count tabular">
+                      {currentChapter.num} / 0{CHAPTERS.length}
+                    </span>
                   </div>
-                  <span className="lp-chapter-num tabular">{currentChapter.num}</span>
                   <h2>{currentChapter.title}</h2>
                   <p>{currentChapter.copy}</p>
                   <span className="lp-chapter-hint">{currentChapter.hint}</span>
                 </div>
 
-                <div className="lp-canvas-body">
-                  {/* Chapter 01 — Interactive Chat -> Draft a Plan */}
+                <div className="lp-canvas-body lp-canvas-showcase" aria-hidden="true">
+                  {/* Chapter 01 — Display-only Chat -> Draft a Plan preview */}
                   {activeChapter === "talk" && (
                     <div className="lp-scene" key="scene-talk">
                       <div className="lp-msg">
@@ -700,28 +765,7 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                             Friday morning? That gives everyone space to breathe.
                           </p>
                           <div className="lp-inline-actions">
-                            {!draftedFromChat ? (
-                              <button
-                                type="button"
-                                className="lp-action-btn"
-                                onClick={() => setDraftedFromChat(true)}
-                              >
-                                Draft a plan
-                              </button>
-                            ) : (
-                              <>
-                                <span className="lp-quiet-confirm">
-                                  Draft ready in Inbox
-                                </span>
-                                <button
-                                  type="button"
-                                  className="lp-link-quiet"
-                                  onClick={() => jumpToChapter("decide")}
-                                >
-                                  Review it →
-                                </button>
-                              </>
-                            )}
+                            <span className="lp-action-btn">Draft a plan</span>
                           </div>
                         </div>
                       </div>
@@ -742,36 +786,24 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                     </div>
                   )}
 
-                  {/* Chapter 02 — Interactive Live Editable Note */}
+                  {/* Chapter 02 — Display-only Shared Note preview */}
                   {activeChapter === "write" && (
                     <div className="lp-scene" key="scene-write">
                       <div className="lp-editor-toolbar">
                         <span className="tabular">
-                          {wordCount} {wordCount === 1 ? "word" : "words"} ·{" "}
-                          {versions.length} versions
+                          {SHOWCASE_WORD_COUNT} words · {SHOWCASE_VERSIONS.length} versions
                         </span>
-                        <button
-                          type="button"
-                          className="lp-action-btn"
-                          onClick={handleSaveVersion}
-                        >
-                          Save version
-                        </button>
+                        <span className="lp-action-btn">Save version</span>
                       </div>
-                      <textarea
-                        className="lp-live-textarea"
-                        value={docText}
-                        onChange={(e) => setDocText(e.currentTarget.value)}
-                        rows={7}
-                        aria-label="Try editing a shared launch note"
-                      />
+                      <div className="lp-live-textarea lp-showcase-doc">
+                        {INITIAL_DOC}
+                      </div>
                       <div className="lp-version-list">
-                        <span className="lp-version-notice" role="status">
-                          {versionNotice ?? `Latest: ${versions[versions.length - 1]?.label}`}
+                        <span className="lp-version-notice">
+                          Latest: {SHOWCASE_VERSIONS[SHOWCASE_VERSIONS.length - 1]?.label}
                         </span>
                         <div className="lp-version-items">
-                          {versions
-                            .slice(-3)
+                          {[...SHOWCASE_VERSIONS]
                             .reverse()
                             .map((ver) => (
                               <div key={ver.id} className="lp-version-row">
@@ -784,46 +816,33 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                     </div>
                   )}
 
-                  {/* Chapter 03 — Live Interactive Search */}
+                  {/* Chapter 03 — Display-only Search preview */}
                   {activeChapter === "find" && (
                     <div className="lp-scene" key="scene-find">
-                      <input
-                        type="search"
-                        className="lp-search-box"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.currentTarget.value)}
-                        placeholder="Search notes and messages…"
-                        aria-label="Search sample workspace"
-                      />
+                      <div className="lp-search-box lp-showcase-search">
+                        {SHOWCASE_SEARCH_QUERY}
+                      </div>
                       <div className="lp-quick-row">
                         {QUICK_PROMPTS.map((word) => (
-                          <button
+                          <span
                             key={word}
-                            type="button"
-                            className={`lp-quick-word${searchQuery.trim().toLowerCase() === word ? " active" : ""}`}
-                            onClick={() => setSearchQuery(word)}
+                            className={`lp-quick-word${SHOWCASE_SEARCH_QUERY === word ? " active" : ""}`}
                           >
                             {word}
-                          </button>
+                          </span>
                         ))}
                       </div>
                       <div className="lp-search-results">
-                        {filteredEntries.length === 0 ? (
-                          <p className="lp-empty-search">
-                            No shared matches for “{searchQuery.trim()}”.
-                          </p>
-                        ) : (
-                          filteredEntries.map((hit) => (
-                            <div key={hit.id} className="lp-search-row">
-                              <div className="lp-search-row-top">
-                                <strong>{hit.title}</strong>
-                                <span>{hit.kind}</span>
-                              </div>
-                              <p>{hit.excerpt}</p>
-                              <span className="lp-search-place">{hit.place}</span>
+                        {filteredEntries.map((hit) => (
+                          <div key={hit.id} className="lp-search-row">
+                            <div className="lp-search-row-top">
+                              <strong>{hit.title}</strong>
+                              <span>{hit.kind}</span>
                             </div>
-                          ))
-                        )}
+                            <p>{hit.excerpt}</p>
+                            <span className="lp-search-place">{hit.place}</span>
+                          </div>
+                        ))}
                         {hiddenPrivateCount > 0 && (
                           <p className="lp-privacy-note">
                             {hiddenPrivateCount} private room match stays hidden
@@ -834,7 +853,7 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                     </div>
                   )}
 
-                  {/* Chapter 04 — Live Approve / Skip Decision */}
+                  {/* Chapter 04 — Display-only Approve / Skip preview */}
                   {activeChapter === "decide" && (
                     <div className="lp-scene" key="scene-decide">
                       <div className="lp-plan-head">
@@ -843,7 +862,7 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                           <span>From #launch · Ready for your review</span>
                         </div>
                         <span className="lp-task-counter tabular">
-                          {taskCount} open tasks
+                          6 open tasks
                         </span>
                       </div>
 
@@ -860,77 +879,14 @@ export function LandingExperience({ demoMode }: { demoMode: boolean }) {
                         </div>
                       </div>
 
-                      {planState === "pending" ? (
-                        <div className="lp-decision-actions">
-                          <button
-                            type="button"
-                            className="lp-btn-primary"
-                            onClick={() => {
-                              setPlanState("approved");
-                              setTaskCount((c) => c + 1);
-                            }}
-                          >
-                            Approve change
-                          </button>
-                          <button
-                            type="button"
-                            className="lp-btn-ghost"
-                            onClick={() => setPlanState("skipped")}
-                          >
-                            Skip for now
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="lp-decision-done" role="status">
-                          <p>
-                            {planState === "approved"
-                              ? "Approved. Launch note updated and 1 task added to your board."
-                              : "Skipped. Nothing in your workspace changed."}
-                          </p>
-                          <button
-                            type="button"
-                            className="lp-link-quiet"
-                            onClick={() => {
-                              if (planState === "approved") setTaskCount((c) => Math.max(1, c - 1));
-                              setPlanState("pending");
-                            }}
-                          >
-                            Try again
-                          </button>
-                        </div>
-                      )}
+                      <div className="lp-decision-actions">
+                        <span className="lp-btn-primary">Approve change</span>
+                        <span className="lp-btn-ghost">Skip for now</span>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                {/* Mobile step switcher footer */}
-                <div className="lp-mobile-step-nav" aria-label="Walkthrough step controls">
-                  <button
-                    type="button"
-                    className="lp-mobile-nav-btn"
-                    disabled={activeChapterIndex === 0}
-                    onClick={() => {
-                      const prev = CHAPTERS[activeChapterIndex - 1];
-                      if (prev) jumpToChapter(prev.id);
-                    }}
-                  >
-                    ← Back
-                  </button>
-                  <span className="lp-mobile-step-count tabular">
-                    {currentChapter.num} / 0{CHAPTERS.length}
-                  </span>
-                  <button
-                    type="button"
-                    className="lp-mobile-nav-btn primary"
-                    disabled={activeChapterIndex === CHAPTERS.length - 1}
-                    onClick={() => {
-                      const next = CHAPTERS[activeChapterIndex + 1];
-                      if (next) jumpToChapter(next.id);
-                    }}
-                  >
-                    Next →
-                  </button>
-                </div>
               </div>
             </div>
           </div>

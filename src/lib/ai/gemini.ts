@@ -6,6 +6,7 @@ import {
   buildFallbackDraft,
   buildFallbackSummary,
   buildProposalUserPrompt,
+  formatAiErrorReason,
   formatThreadTranscript,
   isRecord,
   parseValidatedProposal,
@@ -98,6 +99,16 @@ const geminiResponseSchema = {
           },
           title: { type: "string" },
           description: { type: "string" },
+          projectId: { type: "string" },
+          ownerId: { type: "string" },
+          dueAt: { type: "string" },
+          taskId: { type: "string" },
+          statusValue: { type: "string", enum: Object.values(TaskStatus) },
+          expectedVersion: { type: "integer" },
+          blockerTaskId: { type: "string" },
+          blockedTaskId: { type: "string" },
+          riskState: { type: "string", enum: Object.values(RiskState) },
+          documentId: { type: "string" },
           sectionTitle: { type: "string" },
           content: { type: "string" },
         },
@@ -300,7 +311,7 @@ export class GeminiProvider implements AiProvider {
         }
         console.warn("Gemini proposal generation fell back to deterministic mode", {
           model,
-          reason: error instanceof Error ? error.name : "unknown error",
+          reason: formatAiErrorReason(error),
           requestId: input.requestId,
         });
         return buildFallbackDraft(input, startedAt);

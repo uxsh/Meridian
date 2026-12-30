@@ -74,4 +74,16 @@ describe("task dependency graph", () => {
     );
     expect(result.get("b")).toBe("NORMAL");
   });
+
+  it("handles undefined dueAt without throwing", () => {
+    const result = propagateRisk(
+      [
+        { id: "a", status: "TODO", riskState: "NORMAL", dueAt: undefined },
+        { id: "b", status: "TODO", riskState: "NORMAL", dueAt: undefined },
+      ],
+      [{ blockerTaskId: "a", blockedTaskId: "b" }],
+    );
+    expect(result.get("a")).toBe("NORMAL");
+    expect(result.get("b")).toBe("NORMAL");
+  });
 });
